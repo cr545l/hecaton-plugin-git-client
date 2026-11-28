@@ -34,6 +34,10 @@
     "open_tab": {
       "en": "Open the file or folder you selected in the file explorer plugin.",
       "ko": "선택한 파일이나 폴더를 탐색기 플러그인에서 엽니다."
+    },
+    "network_connect": {
+      "en": "Send the changes you are about to commit to the OpenAI API when you press Auto summary, to draft the commit message.",
+      "ko": "자동 요약을 눌렀을 때 커밋할 변경 내용을 OpenAI API 로 보내 커밋 메시지 초안을 만듭니다."
     }
   },
   "overlay": {

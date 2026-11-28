@@ -90,6 +90,7 @@ const {
 } = require('./git');
 const { refreshAsync, refreshLog, rebuildLogGraphRows, selectedLogRef, updateLogDetail, refreshFresh, updateFreshDetail, updateDiff, refreshInBackground, refreshTouchedInBackground, applyStageToState, applyUnstageToState, removeIndexLock, invalidateCommitterCache, expandFileTargets, setFileTreeView } = require('./refresh');
 const { render } = require('./render');
+const commitSummary = require('./commit-summary');
 const { startSpinner, updateSpinner, stopSpinner, showToast } = require('./spinner');
 // read/write 분류와 상황별 가능 여부 판정은 actions.js 한 곳에 모여 있다.
 // 메뉴를 만들 때(decorateMenuItems)와 실행할 때(guardAction)가 같은 표를 보므로,
@@ -966,6 +967,12 @@ async function handleContextMenuAction(actionId) {
   // 실패는 각 분기가 오류 창으로 알리므로, 여기서는 예약 실행이 미처리 거부로 새지
   // 않게만 받아 둔다.
   if (!guardOrQueue(actionId, () => { handleContextMenuAction(actionId).catch(() => null); })) return;
+
+  // 자동 요약 버튼의 설정 메뉴 (API 키·모델)
+  if (commitSummary.isMenuAction(actionId)) {
+    await commitSummary.handleMenuAction(actionId);
+    return;
+  }
 
   // 브랜치 메뉴의 "작업 중인 워크트리" 경로 — 누르면 복사한다. 그 워크트리가 지금도 그 브랜치를 잡고
   // 있는지는 위의 브랜치 메뉴 게이트가 메뉴를 다시 만들어 확인했다(아니면 "바뀌었다"고 알리고 멈춘다).
@@ -2369,6 +2376,11 @@ async function handleDialogResultInner(params) {
     if (deferredId && buttonId && buttonId !== 'cancel' && !guardDeferredAction(deferredId)) {
       clearPendingTargets();
       render();
+      return;
+    }
+
+    if (commitSummary.isDialogAction(action)) {
+      await commitSummary.handleDialog(action, target, params);
       return;
     }
 

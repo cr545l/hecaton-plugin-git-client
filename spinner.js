@@ -25,7 +25,7 @@ function acquireSpinner() {
       // 프레임이 적어 둔 그 칸에만 다음 글자를 덮어 쓴다. 전체 재그리기가 도는 틱이면
       // 그쪽이 버튼도 함께 그린다.
       if (panelRefCount > 0) require('./render').render();
-      else if (_ops.some(o => o.button)) require('./render').repaintButtonSpinners();
+      else if (_uiBusyButtons.size > 0 || _ops.some(o => o.button)) require('./render').repaintButtonSpinners();
     }, 80);
   }
 }
@@ -148,7 +148,24 @@ function startSettleOp(label, scopes, button) {
 
 // 이 버튼이 시킨 작업이 아직 도는가 — 뒷정리 갱신까지 포함한다.
 function isButtonBusy(button) {
-  return !!button && _ops.some(o => o.button === button);
+  return !!button && (_uiBusyButtons.has(button) || _ops.some(o => o.button === button));
+}
+
+// ── 저장소를 건드리지 않는 버튼 작업 ──
+// 커밋 메시지 자동 요약처럼 git 쓰기가 아닌 일은 작업 등록부에 올리지 않는다 — 올리면
+// spinnerActive 가 켜져 토스트가 막히고 타이틀이 쓰기 작업처럼 바뀐다. 버튼의 눌린 모양과
+// 스피너만 빌려 쓴다. 시작과 끝은 반드시 짝을 맞춘다(스피너 타이머 참조를 함께 쥔다).
+const _uiBusyButtons = new Set();
+
+function beginButtonBusy(button) {
+  if (!button || _uiBusyButtons.has(button)) return;
+  _uiBusyButtons.add(button);
+  acquireSpinner();
+}
+
+function endButtonBusy(button) {
+  if (!_uiBusyButtons.delete(button)) return;
+  releaseSpinner();
 }
 
 // 같은 종류의 버튼 중 하나라도 눌려 있는가 — 버튼 id 가 대상까지 담는 경우(hunk 버튼은
@@ -298,6 +315,7 @@ function resetOps() {
 module.exports = {
   BRAILLE_FRAMES, startSpinner, updateSpinner, stopSpinner,
   startSettleOp, endSettleOp, currentOpScopes, resetOps, isButtonBusy, isAnyButtonBusy,
+  beginButtonBusy, endButtonBusy,
   acquireSpinner, releaseSpinner, isSpinning, isWriteOpActive, guardWriteOp,
   flashBusy, showToast, beginPanelLoading, endPanelLoading, panelLoadingLabel,
 };

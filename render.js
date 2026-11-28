@@ -14,6 +14,7 @@ const { BRAILLE_FRAMES } = require('./title');
 const actions = require('./actions');
 const queue = require('./queue');
 const { lineKeys, anchorOffset } = require('./scroll-anchor');
+const commitSummary = require('./commit-summary');
 
 // ── 버튼 스타일의 단일 규칙 ──
 // 지금 눌러도 되는 버튼만 평상시 기본 전경색으로 그리고, 막힌 버튼은 흐리게(dim) 둔다.
@@ -499,6 +500,7 @@ function renderBody() {
   ui.commitAreaPanel = null;
   ui.commitAreaRelRow = -1;
   ui.commitAmendBtnOffset = -1;
+  ui.commitSummaryBtnOffset = -1;
   ui.commitClearBtnOffset = -1;
   ui.commitMsgCursorMaxW = 0;
 
@@ -1470,6 +1472,16 @@ function renderBody() {
     } else {
       ui.commitAmendZone = null;
     }
+    // 자동 요약 버튼: amend 토글 오른쪽 (렌더에서 저장한 상대 위치 사용)
+    if (ui.commitSummaryBtnOffset >= 0) {
+      ui.commitSummaryZone = {
+        row: btnRow,
+        colStart: rpStartCol + ui.commitSummaryBtnOffset,
+        colEnd: rpStartCol + ui.commitSummaryBtnOffset + ui.commitSummaryBtnLen - 1,
+      };
+    } else {
+      ui.commitSummaryZone = null;
+    }
     // 메시지 지우기 버튼: 메시지 첫 줄 오른쪽 (렌더에서 저장한 상대 위치 사용)
     if (ui.commitClearBtnOffset >= 0) {
       ui.commitClearZone = {
@@ -1499,6 +1511,7 @@ function renderBody() {
     ui.commitInputColEnd = -1;
     ui.commitButtonZone = null;
     ui.commitAmendZone = null;
+    ui.commitSummaryZone = null;
     ui.commitClearZone = null;
     ui.mergeApplyZone = null;
   }
@@ -2581,6 +2594,10 @@ function commitAreaLayout(h) {
   return { maxMsgLines, height: h >= 5 ? (2 + maxMsgLines + commitExtraH) : 0 };
 }
 
+// 자동 요약 버튼 앞의 기호. 옆의 amend 토글([ ])과 달리 켜고 끄는 것이 아니라 한 번 실행하는
+// 버튼임을 가른다.
+const SUMMARY_MARK = '✦ ';
+
 function buildCommitArea(w, maxMsgLines) {
   const lines = [];
   ui.commitMsgVisibleLines = maxMsgLines;
@@ -2680,6 +2697,25 @@ function buildCommitArea(w, maxMsgLines) {
     btnLine += '  ' + amendStyle + amendLabel + ansi.reset;
   } else {
     ui.commitAmendBtnOffset = -1;
+  }
+  // 자동 요약: 변경점을 LLM 으로 요약해 메시지를 채운다(commit-summary.js). 왼쪽 클릭은 실행,
+  // 오른쪽 클릭은 API 키·모델 설정이다. 요청이 도는 동안은 눌린 채 스피너를 돌린다.
+  // 줄이 패널 폭을 넘으면 그리지 않는다 — 잘린 버튼은 클릭 존과 어긋난다.
+  {
+    const summaryOn = commitSummary.blockedReason() === null;
+    const baseSummaryLabel = SUMMARY_MARK + t('ui.autoSummary');
+    const summaryPressed = pressedButton(commitSummary.BUTTON_ID, baseSummaryLabel, ui.hoveredCommitSummary, false);
+    const summaryLabel = summaryPressed ? summaryPressed.label : baseSummaryLabel;
+    const summaryStyle = summaryPressed ? summaryPressed.style
+      : buttonStyle(summaryOn, ui.hoveredCommitSummary, colors.cyan, colors.cyan + ansi.bold + CSI + '4m');
+    const offset = visLen(stripAnsi(btnLine)) + 2;
+    if (offset + visLen(summaryLabel) <= w) {
+      ui.commitSummaryBtnOffset = offset;
+      ui.commitSummaryBtnLen = visLen(summaryLabel);
+      btnLine += '  ' + summaryStyle + summaryLabel + ansi.reset;
+    } else {
+      ui.commitSummaryBtnOffset = -1;
+    }
   }
   lines.push(btnLine);
 

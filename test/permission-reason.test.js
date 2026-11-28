@@ -168,9 +168,11 @@ test('plugin.json 이 쓰는 권한마다 기본 설명을 선언한다', () => 
 
   const CANONICAL = new Set(['terminal_input', 'clipboard_write', 'clipboard_read', 'fs_read', 'fs_write',
     'fs_delete', 'fs_rename', 'process_exec', 'open_tab', 'list_plugins', 'network_serve', 'notification',
-    'terminal_list', 'cross_terminal', 'terminal_status', 'service_run']);
+    'terminal_list', 'cross_terminal', 'terminal_status', 'service_run',
+    // 자동 요약이 OpenAI API 로 나갈 때의 팝업 (호스트 1.17 부터의 표준 ID — plugin_permission_store.h)
+    'network_connect']);
   // 실제로 쓰는 권한 — 선언이 빠지면 그 팝업만 목적 없이 뜬다.
-  for (const permission of ['process_exec', 'fs_read', 'fs_write', 'clipboard_read', 'clipboard_write', 'open_tab', 'service_run']) {
+  for (const permission of ['process_exec', 'fs_read', 'fs_write', 'clipboard_read', 'clipboard_write', 'open_tab', 'service_run', 'network_connect']) {
     assert.ok(descriptions[permission], permission + ' 설명이 없다');
   }
   for (const [permission, text] of Object.entries(descriptions)) {
