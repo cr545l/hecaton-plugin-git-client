@@ -2976,7 +2976,8 @@ async function handleDialogResultInner(params) {
     state.pendingStash = false;
     if (!guardDeferredAction('git-stash')) { render(); return; }
     const stashOp = startSpinner(t('menu.stashing'), STASH_SCOPES, 'git-stash');
-    gitStashSaveAsync(state.cwd).then(async stashErr => {
+    // 새 파일도 함께 넣는다(-u) — 빼면 스태시한 뒤에도 작업 트리에 파일이 남는다.
+    gitStashSaveAsync(state.cwd, true).then(async stashErr => {
       if (stashErr) {
         stopSpinner(stashOp);
         showError(t('menu.stashFailed') + stashErr);

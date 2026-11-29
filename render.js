@@ -15,6 +15,7 @@ const actions = require('./actions');
 const queue = require('./queue');
 const { lineKeys, anchorOffset } = require('./scroll-anchor');
 const commitSummary = require('./commit-summary');
+const commitWrap = require('./commit-wrap');
 
 // ── 버튼 스타일의 단일 규칙 ──
 // 지금 눌러도 되는 버튼만 평상시 기본 전경색으로 그리고, 막힌 버튼은 흐리게(dim) 둔다.
@@ -502,7 +503,7 @@ function renderBody() {
   ui.commitAmendBtnOffset = -1;
   ui.commitSummaryBtnOffset = -1;
   ui.commitClearBtnOffset = -1;
-  ui.commitMsgCursorMaxW = 0;
+  ui.commitCursorCell = null;
 
   // Layout 전환 시 화면 강제 erase — sixel 잔상 제거.
   // 단 2J는 "보이는 화면"만 지운다. host-scroll이 켜져 있으면 그래프 sixel은 화면 밖
@@ -1450,6 +1451,7 @@ function renderBody() {
     const visLines = ui.commitMsgVisibleLines || 1;
     const mergeFooterOffset = state.conflictView ? 1 : 0;
     const areaTop = startRow + titleRows + 1 + ui.commitAreaRelRow;
+    ui.commitSeparatorRow = areaTop;
     ui.commitInputRow = areaTop + 1 + mergeFooterOffset;
     ui.commitInputColStart = rpStartCol;
     ui.commitInputColEnd = rpStartCol + commitPanelW - 1;
@@ -1506,6 +1508,7 @@ function renderBody() {
       ui.mergeApplyZone = null;
     }
   } else {
+    ui.commitSeparatorRow = -1;
     ui.commitInputRow = -1;
     ui.commitInputColStart = -1;
     ui.commitInputColEnd = -1;
@@ -1538,30 +1541,17 @@ function renderBody() {
 
   // Position cursor at text input location for IME composition
   if (!repoSetupMode && state.mode === 'commit' && ui.commitAreaPanel && ui.commitInputRow > 0) {
-    const rpStartCol = commitPanelCol;
-    const topLine = ui.commitTopLine || 0;
-    const cursorLineIdx = ui.commitCursorLineIdx || 0;
-    // 메시지 첫 줄(commitInputRow)에서 센다 — 충돌 뷰의 [해결 적용] 줄도 이미 건너뛰어 있다.
-    const cursorRow = ui.commitInputRow + (cursorLineIdx - topLine);
-    // 지우기 버튼이 얹힌 줄은 그만큼 좁게 렌더되므로, 렌더가 실제로 쓴 폭을 그대로 따른다.
-    const maxW = ui.commitMsgCursorMaxW > 0 ? ui.commitMsgCursorMaxW : commitPanelW - 2;
-    const cursorLineStart = state.commitMsg.lastIndexOf('\n', state.commitCursor - 1) + 1;
-    const cursorLineEnd = state.commitMsg.indexOf('\n', state.commitCursor);
-    const lineText = state.commitMsg.substring(cursorLineStart, cursorLineEnd === -1 ? state.commitMsg.length : cursorLineEnd);  // i18n-ok: 문자 인덱스(커서·substring) — 표시 폭이 아니다
-    const colInLine = state.commitCursor - cursorLineStart;
-    const beforeVis = visLen(lineText.substring(0, colInLine));
-    const afterVis = visLen(lineText.substring(colInLine));
-    const totalVis = beforeVis + 1 + afterVis;
-    const fits = totalVis <= maxW;
-    const leftEllipsis = fits ? 0 : (beforeVis > 0 ? 1 : 0);
-    const rightEllipsis = fits ? 0 : (afterVis > 0 ? 1 : 0);
-    const contentWidth = maxW - leftEllipsis - rightEllipsis;
-    const scrollOff = fits ? 0 : Math.max(0, beforeVis + 1 - contentWidth);
-    const showLeftEllipsis = scrollOff > 0;
-    const cursorCol = rpStartCol + 1 + (showLeftEllipsis ? 1 : 0) + (beforeVis - scrollOff);
-    process.stdout.write(ansi.moveTo(cursorRow, cursorCol));
-    // 버튼 스피너만 다시 쓰는 틱(repaintButtonSpinners)이 커서를 이 자리로 돌려놓는다.
-    ui.imeCursor = { row: cursorRow, col: cursorCol };
+    // 커서 블록을 그린 자리(buildCommitArea 가 적어 둔다)를 그대로 따른다. 메시지 첫 줄
+    // (commitInputRow)에서 센다 — 충돌 뷰의 [해결 적용] 줄도 이미 건너뛰어 있다.
+    // 스크롤로 커서 줄이 화면 밖에 있으면 둘 자리가 없다.
+    const cell = ui.commitCursorCell;
+    if (cell) {
+      const cursorRow = ui.commitInputRow + cell.relRow;
+      const cursorCol = commitPanelCol + cell.col;
+      process.stdout.write(ansi.moveTo(cursorRow, cursorCol));
+      // 버튼 스피너만 다시 쓰는 틱(repaintButtonSpinners)이 커서를 이 자리로 돌려놓는다.
+      ui.imeCursor = { row: cursorRow, col: cursorCol };
+    }
   }
 }
 
@@ -2063,7 +2053,7 @@ const HEADER_SELECTED_MARK = '✓';
 // withCommit: 차이 패널이 접혀 있다 — 커밋 메시지 영역을 목록 아래에 붙인다. 목록은 그만큼
 // 줄어든 높이를 자기 뷰포트로 쓰고(스크롤·호스트 영역·스크롤바 모두), 커밋 영역은 맨 아래에 고정된다.
 function buildFileListPanel(w, h, withCommit) {
-  const commit = withCommit ? commitAreaLayout(h) : null;
+  const commit = withCommit ? commitAreaLayout(h, w) : null;
   if (!commit || commit.height <= 0) return buildFileListRows(w, h);
   const listH = h - commit.height;
   // 목록이 짧아도 커밋 영역은 패널 바닥에 둔다 — 파일 수에 따라 입력란이 오르내리면 안 된다.
@@ -2363,7 +2353,7 @@ function buildDiffCommitPanel(w, h) {
   const diffItem = selectedItem();
   const diffWrap = state.diffView === 'side' ? state.sideDiffWrap : state.diffWrap;
 
-  const commit = commitAreaLayout(h);
+  const commit = commitAreaLayout(h, w);
   const commitAreaH = commit.height;
   let diffH = h - commitAreaH;
 
@@ -2583,13 +2573,26 @@ function buildDiffCommitPanel(w, h) {
 // 차이 패널 아래에 그리는 것이 보통이고, 차이를 접으면 스테이지 패널 아래에 그린다. 어느 쪽이든
 // 부른 쪽이 ui.commitAreaPanel / ui.commitAreaRelRow 에 자리를 적고, renderBody 가 그 자리로
 // 클릭 존과 IME 커서를 잡는다. 여기서 적는 열 오프셋(ui.commit*BtnOffset)은 패널 기준이다.
-function commitAreaLayout(h) {
+// 메시지 줄의 폭. 오른쪽 끝에는 지우기 버튼과 스크롤 표시가 놓이는 칸을 늘 비워 둔다 — 버튼이
+// 있을 때만 좁히면 글자를 하나 치는 순간 줄바꿈이 통째로 바뀐다. 커서 블록 한 칸도 뺀다.
+function commitWrapWidth(w) {
+  return Math.max(8, w - 3 - visLen(t('ui.x'))) - 1;
+}
+
+// 메시지 영역의 줄 수: 사용자가 구분선을 끌어 정했으면(ui.commitMsgRows) 그 값, 아니면 내용의
+// 화면 줄 수를 따라 패널 절반까지 자란다. 넘치는 줄은 스크롤로 본다.
+function commitAreaLayout(h, w) {
   let msgLineCount = 1;
   if (state.mode === 'commit') {
-    msgLineCount = state.commitMsg.split('\n').length;
+    msgLineCount = commitWrap.rows(state.commitMsg, commitWrapWidth(w)).length;
   }
-  const maxMsgLines = Math.max(1, Math.min(msgLineCount, Math.floor((h - 2) / 2)));
   const commitExtraH = state.conflictView ? 1 : 0;
+  // 끌어서 키울 때도 위쪽 내용(차이·파일 목록)이 두 줄은 남게 한다.
+  const maxFixed = Math.max(1, h - 2 - commitExtraH - 2);
+  ui.commitMsgRowsMax = maxFixed;
+  const maxMsgLines = ui.commitMsgRows > 0
+    ? Math.min(ui.commitMsgRows, maxFixed)
+    : Math.max(1, Math.min(msgLineCount, Math.floor((h - 2) / 2)));
   // amend 토글은 별도 행이 아니라 Commit 버튼과 같은 행에 표시하므로 높이 추가 없음
   return { maxMsgLines, height: h >= 5 ? (2 + maxMsgLines + commitExtraH) : 0 };
 }
@@ -2601,7 +2604,9 @@ const SUMMARY_MARK = '✦ ';
 function buildCommitArea(w, maxMsgLines) {
   const lines = [];
   ui.commitMsgVisibleLines = maxMsgLines;
-  lines.push(colors.border + '\u2500'.repeat(w) + ansi.reset);
+  // 이 구분선을 끌어 메시지 영역의 높이를 바꾼다 — 잡을 수 있을 때 밝힌다.
+  const sepColor = ui.hoveredDivider === 'commit' || ui.dragging === 'commit' ? colors.value : colors.border;
+  lines.push(sepColor + '\u2500'.repeat(w) + ansi.reset);
 
   if (state.conflictView) {
     // 라벨은 "모든 충돌을 골랐는가"만 따르고(무엇을 더 해야 하는지 알려 주는 안내다),
@@ -2619,16 +2624,30 @@ function buildCommitArea(w, maxMsgLines) {
   }
 
   if (state.mode === 'commit') {
-    const msgLines = state.commitMsg.split('\n');
-    const cursorLineIdx = state.commitMsg.substring(0, state.commitCursor).split('\n').length - 1;
-    const cursorLineStart = state.commitMsg.lastIndexOf('\n', state.commitCursor - 1) + 1;
-    const cursorCol = state.commitCursor - cursorLineStart;
+    // 긴 줄은 자르지 않고 폭에 맞춰 접는다(commit-wrap.js). 아래는 모두 "화면 줄" 기준이다.
+    const msg = state.commitMsg;
+    const wrapW = commitWrapWidth(w);
+    const rows = commitWrap.rows(msg, wrapW);
+    const cursorRowIdx = commitWrap.rowOf(rows, state.commitCursor);
+    const maxTop = Math.max(0, rows.length - maxMsgLines);
 
-    // Vertical viewport: ensure cursor line is visible
-    let topLine = Math.max(0, cursorLineIdx - maxMsgLines + 1);
-    topLine = Math.min(topLine, Math.max(0, msgLines.length - maxMsgLines));
+    // 세로 스크롤: 커서·내용·크기가 바뀌었을 때만 커서 줄을 따라간다. 그대로면 사용자가 휠로
+    // 옮겨 둔 자리를 지킨다 — 매 프레임 커서로 되돌리면 스크롤해서 읽을 수가 없다.
+    const seen = state.commitCursor + ':' + msg.length + ':' + maxMsgLines + ':' + wrapW;  // i18n-ok: 문자 인덱스(커서·substring) — 표시 폭이 아니다
+    let topLine = Math.max(0, Math.min(maxTop, ui.commitTopLine || 0));
+    if (seen !== ui.commitScrollSeen) {
+      ui.commitScrollSeen = seen;
+      if (cursorRowIdx < topLine) topLine = cursorRowIdx;
+      else if (cursorRowIdx >= topLine + maxMsgLines) topLine = cursorRowIdx - maxMsgLines + 1;
+    }
     ui.commitTopLine = topLine;
-    ui.commitCursorLineIdx = cursorLineIdx;
+    ui.commitTotalRows = rows.length;
+    ui.commitWrapW = wrapW;
+
+    // 넘칠 때만 맨 오른쪽 칸에 스크롤 표시를 그린다.
+    const overflow = rows.length > maxMsgLines;
+    const thumbH = overflow ? Math.max(1, Math.round(maxMsgLines * maxMsgLines / rows.length)) : 0;
+    const thumbTop = overflow && maxTop > 0 ? Math.round((maxMsgLines - thumbH) * topLine / maxTop) : 0;
 
     // 메시지 지우기 버튼: 첫 줄 오른쪽 끝. 지울 내용이 있을 때만 자리를 차지한다.
     const clearLabel = t('ui.x');
@@ -2636,37 +2655,46 @@ function buildCommitArea(w, maxMsgLines) {
 
     for (let i = 0; i < maxMsgLines; i++) {
       const lineIdx = topLine + i;
-      if (lineIdx < msgLines.length) {
-        // 버튼이 얹히는 첫 줄만 폭을 양보한다 — 나머지 줄은 끝까지 쓴다.
-        const hasBtn = i === 0 && showClear;
-        const lineW = hasBtn ? Math.max(8, w - 3 - visLen(clearLabel)) : w - 2;
-        const body = lineIdx === cursorLineIdx
-          ? viewport(msgLines[lineIdx], cursorCol, lineW)
-          : truncate(msgLines[lineIdx], lineW);
-        // IME 커서는 이 폭을 기준으로 자리를 잡아야 렌더와 어긋나지 않는다.
-        if (lineIdx === cursorLineIdx) ui.commitMsgCursorMaxW = lineW;
-        let line = ' ' + colors.value + body + ansi.reset;
-        if (hasBtn) {
-          const bodyLen = visLen(stripAnsi(body));
-          const pad = Math.max(1, (w - 1 - visLen(clearLabel)) - 1 - bodyLen);
-          const clearStyle = ui.hoveredCommitClear
-            ? colors.red + ansi.bold + CSI + '4m'
-            : colors.dim;
-          line += ' '.repeat(pad) + clearStyle + clearLabel + ansi.reset;
-          ui.commitClearBtnOffset = 1 + bodyLen + pad;
-          ui.commitClearBtnLen = visLen(clearLabel);
+      let line = '';
+      let used = 0;
+      if (lineIdx < rows.length) {
+        const row = rows[lineIdx];
+        let body = msg.substring(row.start, row.end);
+        if (lineIdx === cursorRowIdx) {
+          const at = Math.max(0, Math.min(body.length, state.commitCursor - row.start));  // i18n-ok: 문자 인덱스(커서·substring) — 표시 폭이 아니다
+          // IME 커서는 블록을 그린 바로 그 칸에 선다(선행 공백 한 칸 뒤).
+          ui.commitCursorCell = { relRow: i, col: 1 + visLen(body.substring(0, at)) };
+          body = body.substring(0, at) + '\u2588' + body.substring(at);
         }
-        lines.push(line);
-      } else {
-        lines.push('');
+        line = ' ' + colors.value + body + ansi.reset;
+        used = 1 + visLen(body);
       }
+      // 지우기 버튼: 보이는 첫 줄의 오른쪽 끝. 줄바꿈 폭이 이 자리를 늘 비워 두므로 겹치지 않는다.
+      if (i === 0 && showClear) {
+        const pad = Math.max(1, (w - 1 - visLen(clearLabel)) - used);
+        const clearStyle = ui.hoveredCommitClear
+          ? colors.red + ansi.bold + CSI + '4m'
+          : colors.dim;
+        line += ' '.repeat(pad) + clearStyle + clearLabel + ansi.reset;
+        ui.commitClearBtnOffset = used + pad;
+        ui.commitClearBtnLen = visLen(clearLabel);
+        used += pad + visLen(clearLabel);
+      }
+      if (overflow && used <= w - 1) {
+        const onThumb = i >= thumbTop && i < thumbTop + thumbH;
+        line += ' '.repeat(w - 1 - used) + (onThumb ? colors.value + '\u2503' : colors.border + '\u2502') + ansi.reset;
+      }
+      lines.push(line);
     }
   } else {
+    ui.commitTotalRows = 0;
     // \uc0c1\ud0dc \uc815\ubcf4 \ud589 (\ub2e8\ucd95\ud0a4 hint \uc5c6\uc774 staged \uac1c\uc218\ub9cc \ud45c\uc2dc)
     const infoText = state.staged.length > 0
       ?state.staged.length + t('ui.fileSStaged')
       : t('ui.noFilesStaged');
     lines.push(' ' + colors.dim + infoText + ansi.reset);
+    // 높이를 정해 두었으면 커밋 모드가 아닐 때도 그 높이를 지킨다 — 모드에 따라 구분선이 오르내리지 않게.
+    for (let i = 1; i < maxMsgLines; i++) lines.push('');
   }
 
   const isRebaseOp = state.operationState && (state.operationState.type === 'rebase-merge' || state.operationState.type === 'rebase-apply');

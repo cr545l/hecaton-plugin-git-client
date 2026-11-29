@@ -82,45 +82,50 @@ test('커밋 모드가 아니면 버튼이 없다', () => {
   assert.equal(ui.commitClearZone, null);
 });
 
-// 본문이 길어도 버튼 자리를 침범하면 안 된다.
+// 본문이 길어도 버튼 자리를 침범하면 안 된다. 긴 줄은 접혀서 여러 줄이 된다.
 test('긴 메시지가 버튼을 덮지 않는다', () => {
   setupCommitMode('x'.repeat(400));
   const frame = captureRender();
 
   assert.ok(ui.commitClearZone, '존이 있어야 한다');
   assert.match(frame, /\[X\]/, '버튼이 잘리지 않아야 한다');
-  // 버튼 시작 컬럼이 본문 끝보다 뒤여야 겹치지 않는다.
-  const bodyEnd = 1 + ui.commitMsgCursorMaxW;
+  assert.ok(ui.commitTotalRows > 1, '긴 줄은 접혀야 한다');
+  // 버튼 시작 컬럼이 본문 끝(선행 공백 + 줄바꿈 폭 + 커서 블록)보다 뒤여야 겹치지 않는다.
+  const bodyEnd = 1 + ui.commitWrapW + 1;
   assert.ok(ui.commitClearBtnOffset >= bodyEnd,
     '버튼(' + ui.commitClearBtnOffset + ')이 본문 끝(' + bodyEnd + ') 뒤여야 한다');
 });
 
-// 폭이 어긋나면 조합 중인 한글이 엉뚱한 칸에 찍힌다.
-test('커서 폭은 버튼이 양보받은 폭과 같다', () => {
+// 버튼이 생기고 사라질 때 폭이 달라지면 글자 하나에 줄바꿈이 통째로 바뀐다.
+test('줄바꿈 폭은 버튼이 있든 없든, 몇째 줄이든 같다', () => {
   setupCommitMode('한글 입력 중');
   captureRender();
-  const withBtn = ui.commitMsgCursorMaxW;
+  const withBtn = ui.commitWrapW;
 
   setupCommitMode('');
   captureRender();
-  const withoutBtn = ui.commitMsgCursorMaxW;
+  const withoutBtn = ui.commitWrapW;
 
-  assert.ok(withBtn > 0 && withoutBtn > 0, '두 경우 모두 폭이 기록돼야 한다');
-  assert.equal(withoutBtn - withBtn, 4, '버튼([X]=3) + 간격(1) 만큼만 좁아야 한다');
+  setupCommitMode('first line\nsecond line');
+  captureRender();
+  const secondLine = ui.commitWrapW;
+
+  assert.ok(withBtn > 0, '폭이 기록돼야 한다');
+  assert.equal(withoutBtn, withBtn);
+  assert.equal(secondLine, withBtn);
 });
 
-// 버튼은 첫 줄에만 얹힌다 — 아래 줄까지 좁히면 글자가 이유 없이 잘린다.
-test('두 번째 줄부터는 폭을 양보하지 않는다', () => {
-  setupCommitMode('first line\nsecond line');
-  state.commitCursor = state.commitMsg.length;   // 커서를 둘째 줄에 둔다
+// 폭이 어긋나면 조합 중인 한글이 엉뚱한 칸에 찍힌다.
+test('IME 커서는 커서 블록을 그린 칸에 선다 — 둘째 줄이면 한 줄 아래', () => {
+  setupCommitMode('한글');
   captureRender();
-  const secondLineW = ui.commitMsgCursorMaxW;
+  const first = { ...ui.imeCursor };
+  assert.equal(first.row, ui.commitInputRow);
+  assert.equal(first.col, ui.commitInputColStart + 1 + 4, '선행 공백 한 칸 + 한글 두 글자(4칸) 뒤');
 
-  setupCommitMode('only line');
+  setupCommitMode('first line\nab');
   captureRender();
-  const firstLineW = ui.commitMsgCursorMaxW;
-
-  assert.equal(secondLineW - firstLineW, 4, '둘째 줄은 버튼 자리를 비워둘 이유가 없다');
+  assert.deepEqual(ui.imeCursor, { row: ui.commitInputRow + 1, col: ui.commitInputColStart + 1 + 2 });
 });
 
 test('호버하면 버튼 색이 바뀐다', () => {

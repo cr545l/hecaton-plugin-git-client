@@ -257,6 +257,9 @@ test('Stash 확인 뒤 스태시가 도는 동안 Stash 버튼이 눌려 있다'
   state.pendingStash = true;
   await handleDialogResult({ button_id: 'stash_confirm' });
   assert.equal(isPressed(captureRender(), 'Stash'), true);
+  // 새(추적 안 된) 파일도 함께 넣는다 — 빼면 스태시한 뒤에도 작업 트리에 파일이 남는다.
+  const stashArgs = pendingExec[pendingExec.length - 1].params.args;
+  assert.deepEqual(stashArgs.slice(stashArgs.indexOf('stash')), ['stash', 'push', '-u']);
   finishGit({ ok: true, exit_code: 1, stdout: '', stderr: 'stash failed' });
   await tick();
   assertIdle(captureRender(), 'Stash');

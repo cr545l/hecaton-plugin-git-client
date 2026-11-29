@@ -141,7 +141,14 @@ const ui = {
   hoveredCommitClear: false,
   commitClearBtnOffset: -1,   // 렌더 시 메시지 첫 줄 내 지우기 버튼 시작 컬럼(상대), -1이면 미표시
   commitClearBtnLen: 0,
-  commitMsgCursorMaxW: 0,     // 커서가 놓인 메시지 줄을 렌더할 때 쓴 폭 (IME 커서 위치를 렌더와 맞춘다)
+  commitMsgRows: 0,           // 사용자가 구분선을 끌어 정한 메시지 줄 수. 0이면 내용에 맞춰 자동
+  commitMsgRowsMax: 0,        // 지금 패널에서 메시지 영역이 가질 수 있는 최대 줄 수 (끌기의 상한)
+  commitTopLine: 0,           // 메시지 영역의 세로 스크롤 — 맨 위에 보이는 화면 줄
+  commitTotalRows: 0,         // 줄바꿈한 뒤의 전체 화면 줄 수
+  commitWrapW: 0,             // 줄바꿈에 쓴 폭 — 위/아래 이동과 클릭이 같은 배치를 다시 잰다
+  commitScrollSeen: '',       // 커서·내용·크기가 바뀌었는지 가르는 표식 — 바뀌었을 때만 커서를 따라 스크롤한다
+  commitCursorCell: null,     // { relRow, col } 커서 블록의 자리(메시지 영역 기준). 화면 밖이면 null
+  commitSeparatorRow: -1,     // 커밋 영역 위 구분선의 화면 줄 — 끌어서 메시지 영역 높이를 바꾼다
   diffHunkZones: [],          // [{ lineIdx, colStart, colEnd, hunkIdx }] hunk 버튼 클릭 존
   hoveredDiffHunkIdx: -1,
   stashMap: new Map(),

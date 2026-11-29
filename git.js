@@ -1166,7 +1166,9 @@ async function gitCheckoutRefAsync(cwd, ref) { return await gitAsyncWrap(['check
 async function gitCherryPickAsync(cwd, ref) { return await gitAsyncWrap(['cherry-pick', ref], cwd); }
 async function gitCherryPickNoCommitAsync(cwd, ref) { return await gitAsyncWrap(['cherry-pick', '--no-commit', ref], cwd); }
 async function gitRevertAsync(cwd, ref) { return await gitAsyncWrap(['revert', '--no-edit', ref], cwd); }
-async function gitStashSaveAsync(cwd) { return await gitAsyncWrap(['stash', 'push'], cwd); }
+// includeUntracked: 새(추적 안 된) 파일까지 넣는다. 사용자가 누른 스태시는 켜고, 작업 앞뒤로 잠깐 치워 두는
+// 자동 스태시(브랜치 생성·rebase)는 끈다 — 새 파일은 그 작업들을 막지 않으니 건드릴 이유가 없다.
+async function gitStashSaveAsync(cwd, includeUntracked) { return await gitAsyncWrap(includeUntracked ? ['stash', 'push', '-u'] : ['stash', 'push'], cwd); }
 async function gitCommitAsync(cwd, message) { return await gitAsyncWrap(['commit', '-m', message], cwd); }
 // 일반 amend: staged 변경을 포함해 마지막 커밋을 재작성
 async function gitCommitAmendAsync(cwd, message) { return await gitAsyncWrap(['commit', '--amend', '-m', message], cwd); }
@@ -1827,7 +1829,7 @@ async function gitApplyPatchFromText(cwd, patchText) {
   return await gitRunOrError(['apply', '--whitespace=nowarn', patchPath], cwd, t('git.applyPatchFailed'));
 }
 
-async function gitStashSave(cwd) { return await gitRunOrError(['stash', 'push'], cwd, t('git.stashFailed')); }
+async function gitStashSave(cwd) { return await gitRunOrError(['stash', 'push', '-u'], cwd, t('git.stashFailed')); }
 async function gitStashPop(cwd) { return await gitRunOrError(['stash', 'pop'], cwd, t('git.stashPopFailed')); }
 async function gitStashApply(cwd, ref) { return await gitRunOrError(['stash', 'apply', ref], cwd, t('git.stashApplyFailed')); }
 async function gitStashDrop(cwd, ref) { return await gitRunOrError(['stash', 'drop', ref], cwd, t('git.stashDropFailed')); }

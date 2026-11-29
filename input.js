@@ -29,6 +29,7 @@ const PULL_SCOPES = [INDEX, WORKTREE, REFS, REMOTE];
 const { buildFileList, selectedItem, sectionRangeAt, setFileTreeView, toggleFileDir, selectedLogRef, selectLogHead, refreshAsync, refreshLog, loadMoreLog, rebuildLogGraphRows, syncLogSelectionFilter, logCacheHasRecovery, updateLogDetail, updateDiff, FRESH_TIME_WINDOWS, refreshFresh, updateFreshDetail, refreshInBackground, refreshTouchedInBackground, applyStageToState, applyUnstageToState, touchUserRefreshTime, invalidateCommitterCache } = require('./refresh');
 const { render, requestRender, revealBranch, logBranchRefAt } = require('./render');
 const commitSummary = require('./commit-summary');
+const commitWrap = require('./commit-wrap');
 const { buildHistoryContextMenuItems, buildStashContextMenuItems, buildFileContextMenuItems, buildDirContextMenuItems, buildRemotesContextMenuItems, buildPushRemoteMenuItems, buildBranchesContextMenuItems, buildTabContextMenuItems, buildWorktreeContextMenuItems, handleContextMenuAction, runCreateBranch } = require('./context-menu');
 const { takeCommitDraft } = require('./persist');
 
@@ -1060,27 +1061,14 @@ function handleCommitInput(key) {
   }
   // Up arrow → move to previous line
   if (key === CSI + 'A') {
-    const before = state.commitMsg.substring(0, state.commitCursor);
-    const lastNL = before.lastIndexOf('\n');
-    if (lastNL === -1) { render(); return; }
-    const col = state.commitCursor - lastNL - 1;
-    const prevLineStart = before.lastIndexOf('\n', lastNL - 1) + 1;
-    const prevLineLen = lastNL - prevLineStart;
-    state.commitCursor = prevLineStart + Math.min(col, prevLineLen);
+    // 접힌 줄도 한 줄로 친다 — 화면에 보이는 대로 오르내린다.
+    state.commitCursor = commitWrap.moveVertical(state.commitMsg, ui.commitWrapW || 100000, state.commitCursor, -1);
     render();
     return;
   }
   // Down arrow → move to next line
   if (key === CSI + 'B') {
-    const after = state.commitMsg.substring(state.commitCursor);
-    const nextNL = after.indexOf('\n');
-    if (nextNL === -1) { render(); return; }
-    const lineStart = state.commitMsg.lastIndexOf('\n', state.commitCursor - 1) + 1;
-    const col = state.commitCursor - lineStart;
-    const nextLineStart = state.commitCursor + nextNL + 1;
-    const nextNL2 = state.commitMsg.indexOf('\n', nextLineStart);
-    const nextLineLen = nextNL2 === -1 ? state.commitMsg.length - nextLineStart : nextNL2 - nextLineStart;  // i18n-ok: 문자 인덱스(커서·substring) — 표시 폭이 아니다
-    state.commitCursor = nextLineStart + Math.min(col, nextLineLen);
+    state.commitCursor = commitWrap.moveVertical(state.commitMsg, ui.commitWrapW || 100000, state.commitCursor, 1);
     render();
     return;
   }
@@ -1350,6 +1338,19 @@ async function handleMouseData(data) {
         requestRender();
         continue;
       }
+      if (ui.dragging === 'commit') {
+        // 커밋 영역은 패널 바닥에 붙어 있다 — 구분선을 끌어 올린 만큼 메시지 줄이 늘어난다.
+        // 구분선이 이미 그 줄에 있으면(제자리 클릭 포함) 건드리지 않는다: 자동 높이를 고정값으로 바꾸지 않는다.
+        if (ui.commitButtonZone && cy !== ui.commitSeparatorRow) {
+          const want = ui.commitButtonZone.row - cy - 1 - (state.conflictView ? 1 : 0);
+          const rows = Math.max(1, Math.min(ui.commitMsgRowsMax || 1, want));
+          if (rows !== ui.commitMsgRows) {
+            ui.commitMsgRows = rows;
+            requestRender();
+          }
+        }
+        continue;
+      }
       if (ui.dragging === 'scrollbar') {
         const info = ui.scrollbarDragInfo;
         const relY = cy - info.trackTop;
@@ -1438,6 +1439,7 @@ async function handleMouseData(data) {
           }
         }
       }
+      if (onCommitSeparator(cx, cy)) newDivHover = 'commit';
       // Hover: file header buttons ([Stage] / [Unstage])
       let newFileHeaderHover = -1;
       if (state.rightView !== 'log' && state.rightView !== 'fresh' && inBody) {
@@ -1674,7 +1676,7 @@ async function handleMouseData(data) {
         if (!ui.dragging) {
           if (newDivHover === 'vertical' || newDivHover === 'vertical2') {
             setMouseShape('ew-resize');
-          } else if (newDivHover === 'horizontal') {
+          } else if (newDivHover === 'horizontal' || newDivHover === 'commit') {
             setMouseShape('ns-resize');
           } else if (newDisabledReason || (newCommitSummaryHover && commitSummary.blockedReason())) {
             setMouseShape('not-allowed');
@@ -1719,8 +1721,10 @@ async function handleMouseData(data) {
       }
       ui.branchDragCandidate = null;
       if (ui.dragging !== null) {
+        const wasCommit = ui.dragging === 'commit';
         ui.dragging = null;
         setMouseShape('default');
+        if (wasCommit) render();   // 끄는 동안 밝혀 둔 구분선을 되돌린다
       }
       continue;
     }
@@ -1797,6 +1801,20 @@ async function handleMouseData(data) {
       const inMiddle = L.middleW > 0 && cx >= midStart && cx < midStart + L.middleW;
       const inRight = cx >= rightStart && cx < L.startCol + L.width;
       const inBody = cy >= bodyTop && cy < bodyTop + L.bodyH;
+      // 커밋 메시지 영역 위의 세로 휠은 메시지를 넘긴다 — 그 위의 차이·파일 목록으로 새지 않게 여기서 끝낸다.
+      if (!isHorizontalWheel && !isShiftWheel && commitMsgRowAt(cx, cy) >= 0) {
+        if (state.mode === 'commit') {
+          const visible = ui.commitMsgVisibleLines || 1;
+          const maxTop = Math.max(0, (ui.commitTotalRows || 0) - visible);
+          const step = Math.max(1, Math.min(3, visible - 1));
+          const next = Math.max(0, Math.min(maxTop, (ui.commitTopLine || 0) + ((cb & 1) !== 0 ? step : -step)));
+          if (next !== ui.commitTopLine) {
+            ui.commitTopLine = next;
+            render();
+          }
+        }
+        continue;
+      }
       if (isHorizontalWheel || isShiftWheel) {
         if (inBody && (inMiddle || inRight)) {
           // 히스토리 화면은 위가 커밋 목록, 아래가 상세다 — 포인터가 있는 쪽을 옮긴다.
@@ -2089,6 +2107,13 @@ async function handleMouseData(data) {
       if (L.middleW > 0 && cx === div2Col && cy >= bodyTop && cy < bodyTop + L.bodyH) {
         ui.dragging = 'vertical2';
         setMouseShape('ew-resize');
+        continue;
+      }
+      // 커밋 영역 위 구분선: 끌어서 메시지 영역 높이를 바꾼다
+      if (onCommitSeparator(cx, cy)) {
+        ui.dragging = 'commit';
+        setMouseShape('ns-resize');
+        render();
         continue;
       }
       // Horizontal divider drag start (log/fresh mode)
@@ -2408,9 +2433,19 @@ async function handleMouseData(data) {
       // 버튼이 아니라 입력 영역이라 막혔을 때 사유를 띄우지 않는다 — 지나가는 클릭까지
       // 안내가 뜨면 잔소리가 된다. 왜 안 되는지는 바로 아래 [Commit] 버튼이 알려 준다.
       // 입력 줄은 커밋 영역이 그려진 패널(차이 아래 또는, 차이를 접었으면 스테이지 아래) 폭만큼이다.
-      if (ui.commitInputRow > 0 && cy === ui.commitInputRow && cx >= ui.commitInputColStart && cx <= ui.commitInputColEnd) {
-        if (state.mode !== 'commit' && isEnabled('commit-enter')) {
-          enterCommitMode();
+      const msgRow = commitMsgRowAt(cx, cy);
+      if (msgRow >= 0) {
+        if (state.mode !== 'commit') {
+          if (isEnabled('commit-enter')) enterCommitMode();
+        } else {
+          // 누른 자리로 커서를 옮긴다. 커서 블록이 그 줄의 뒤쪽 글자를 한 칸 밀어 두었으니 그만큼 뺀다.
+          const rows = commitWrap.rows(state.commitMsg, ui.commitWrapW || 100000);
+          const row = rows[Math.min(rows.length - 1, (ui.commitTopLine || 0) + msgRow)];
+          let col = cx - ui.commitInputColStart - 1;
+          const cell = ui.commitCursorCell;
+          if (cell && cell.relRow === msgRow && col >= cell.col) col -= 1;
+          state.commitCursor = commitWrap.indexAt(state.commitMsg, row, Math.max(0, col));
+          render();
         }
         continue;
       }
@@ -2636,6 +2671,18 @@ function cleanup() {
   process.stdout.write(ansi.mouseShape('default') + CSI + '?7h' + ansi.showCursor + ansi.reset + ansi.clear);  // i18n-ok: 터미널 제어 시퀀스
   // 툴팁은 창이 들고 있는 상태라 플러그인이 사라져도 남는다 — 반드시 지우고 나간다.
   tooltip.reset();
+}
+
+// 커밋 메시지 영역 안이면 그 영역에서 몇 번째 줄인지(0부터), 밖이면 -1.
+function commitMsgRowAt(cx, cy) {
+  if (!(ui.commitInputRow > 0) || cx < ui.commitInputColStart || cx > ui.commitInputColEnd) return -1;
+  const rel = cy - ui.commitInputRow;
+  return rel >= 0 && rel < (ui.commitMsgVisibleLines || 1) ? rel : -1;
+}
+
+function onCommitSeparator(cx, cy) {
+  return ui.commitSeparatorRow > 0 && cy === ui.commitSeparatorRow
+    && cx >= ui.commitInputColStart && cx <= ui.commitInputColEnd;
 }
 
 function inCommitSummaryZone(cx, cy) {

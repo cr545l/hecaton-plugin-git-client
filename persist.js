@@ -83,6 +83,7 @@ function applyLayout(src) {
   ui.verticalDividerRatio = clamp(src.verticalDividerRatio, 0.05, 0.5, ui.verticalDividerRatio);
   ui.filesDividerRatio = clamp(src.filesDividerRatio, 0.15, 0.7, ui.filesDividerRatio);
   ui.logListRatio = clamp(src.logListRatio, 0.1, 0.9, ui.logListRatio);
+  ui.commitMsgRows = Math.round(clamp(src.commitMsgRows, 0, 200, ui.commitMsgRows));
   ui.remoteSortMode = pickEnum(src.remoteSortMode, ['alpha', 'alpha_desc', 'recent'], ui.remoteSortMode);
   ui.logSortMode = pickEnum(src.logSortMode, ['date', 'branch'], ui.logSortMode);
   if (typeof src.logShowRecovery === 'boolean') ui.logShowRecovery = src.logShowRecovery;
@@ -106,6 +107,7 @@ function captureLayout() {
     verticalDividerRatio: ui.verticalDividerRatio,
     filesDividerRatio: ui.filesDividerRatio,
     logListRatio: ui.logListRatio,
+    commitMsgRows: ui.commitMsgRows,
     remoteSortMode: ui.remoteSortMode,
     logSortMode: ui.logSortMode,
     logShowRecovery: ui.logShowRecovery,
