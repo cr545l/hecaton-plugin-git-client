@@ -2878,6 +2878,14 @@ function updateLogDetail(options = {}) {
   lines.push(separator);
   const headerLines = [...lines];
 
+  // 커밋 메시지 본문은 패치와 같은 git show 한 번으로 와서, 메시지까지 패치를 기다렸다. 그 기다림은
+  // 패치 처리보다 프로세스 한 번의 값이다(2026-11-29 Com2uX 실측: git show 가 기록상 중앙값 0.58초·
+  // 상위 10% 1.7초, 1.8MB 패치도 git 자체는 0.3초, 본문만 따로 읽어도 프로세스 시작에 그만큼 든다).
+  // 그래서 따로 읽지 않고, 로그 조회(%s)로 이미 들고 있는 제목을 헤더와 함께 먼저 보인다. 본문이
+  // 오면 그 첫 줄이 이 자리를 그대로 이어받는다.
+  const subjectLines = item.subject ? [item.subject] : [];
+  lines.push(...subjectLines);
+
   const recoveryLines = [];
   if (item.isRecovery) {
     recoveryLines.push('');
@@ -2943,6 +2951,9 @@ function updateLogDetail(options = {}) {
         for (const l of bodyRaw.split('\n')) {
           detailLines.push(l.replace(/[\r\n]/g, ''));
         }
+      } else {
+        // 본문이 비어 온 경우(읽기 실패는 gitExec 가 빈 출력으로 준다)에도 먼저 보인 제목을 걷지 않는다.
+        detailLines.push(...subjectLines);
       }
       detailLines.push(...recoveryLines);
       detailLines.push(separator);

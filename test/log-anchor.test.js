@@ -31,6 +31,8 @@ function installHost(cwd) {
     if (args.includes('reflog')) return { ok: true, exit_code: 0, stdout: '' };
     if (args.includes('show')) {
       host.showCalls++;
+      if (host.showGate) await host.showGate;
+      if (host.showOut !== undefined) return { ok: true, exit_code: 0, stdout: host.showOut };
       return { ok: true, exit_code: 0, stdout: 'body\x00\ndiff --git a/a.txt b/a.txt\n--- a/a.txt\n+++ b/a.txt\n@@ -1 +1 @@\n-a\n+b\n' };
     }
     if (args.includes('log')) {
@@ -169,4 +171,47 @@ test('같은 커밋의 상세는 갱신이 다시 불러도 헤더만 남기지 
   assert.equal(ui.collapsedDetailFiles.size, 0);
   for (let i = 0; i < 20; i++) await new Promise(r => setImmediate(r));
   assert.ok(state.logDetailLines.some(l => l.startsWith('diff --git')));
+});
+
+// 2026-11-29: 커밋을 고르면 해시·작성자만 먼저 나오고 커밋 메시지는 패치와 함께 늦게 떴다 — 본문과
+// 패치가 같은 git show 한 번으로 오기 때문이다. 제목은 로그 조회로 이미 있으니 헤더와 함께 보인다.
+test('커밋을 고르면 패치를 기다리지 않고 제목부터 보이고, 본문이 오면 그 자리를 이어받는다', async () => {
+  const cwd = 'C:/log-anchor-e';
+  const host = installHost(cwd);
+  resetState(cwd);
+  host.commits = Array.from({ length: 3 }, (_, i) => hex(8000 + i));
+  refreshLog({ force: true });
+  await settle();
+  state.rightView = 'log';
+  state.logCursor = 1;
+
+  let open;
+  host.showGate = new Promise(r => { open = r; });
+  updateLogDetail();
+  const subject = 'subject ' + selectedHash().slice(-4);
+  const subjectRow = state.logDetailLines.indexOf(subject);
+  assert.ok(subjectRow > 0, '패치를 읽는 동안에도 제목이 보여야 한다');
+  assert.ok(!state.logDetailLines.some(l => l.startsWith('diff --git')), '패치는 아직이다');
+
+  open();
+  for (let i = 0; i < 20; i++) await new Promise(r => setImmediate(r));
+  host.showGate = null;
+  assert.ok(state.logDetailLines.some(l => l.startsWith('diff --git')), '패치가 올라와야 한다');
+  assert.equal(state.logDetailLines.indexOf('body'), subjectRow, '본문 첫 줄이 제목이 있던 줄에 온다');
+  assert.ok(!state.logDetailLines.includes(subject), '제목을 본문과 겹쳐 두 번 보이지 않는다');
+});
+
+test('본문이 비어 와도(읽기 실패는 빈 출력이다) 먼저 보인 제목을 걷지 않는다', async () => {
+  const cwd = 'C:/log-anchor-f';
+  const host = installHost(cwd);
+  resetState(cwd);
+  host.commits = Array.from({ length: 3 }, (_, i) => hex(8100 + i));
+  refreshLog({ force: true });
+  await settle();
+  state.rightView = 'log';
+  state.logCursor = 2;
+  host.showOut = '';
+  updateLogDetail();
+  for (let i = 0; i < 20; i++) await new Promise(r => setImmediate(r));
+  assert.ok(state.logDetailLines.includes('subject ' + selectedHash().slice(-4)));
 });
