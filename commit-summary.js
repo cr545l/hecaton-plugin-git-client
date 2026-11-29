@@ -12,6 +12,10 @@
 // 복사되거나 커밋될 수 있다. 호스트 입력창에는 가림 기능이 없어 입력하는 동안은 키가 보인다 —
 // 그래서 다시 열 때는 기존 키를 채워 넣지 않는다.
 //
+// 응답은 스트리밍으로 받아 오는 대로 메시지 칸에 채운다(전역 fetch — 호스트의 Node 호환 런타임).
+// hecaton.http.post 는 응답이 다 온 뒤에야 돌려주므로, fetch 가 없거나 연결조차 못 한 경우의
+// 폴백으로만 쓴다.
+//
 // 요청은 git 쓰기 작업이 아니다. 작업 등록부(spinner 의 _ops)에 올리지 않으므로 요약이 도는
 // 동안에도 스테이징·fetch 등은 그대로 된다. 버튼만 눌린 모양으로 스피너를 돌린다.
 
@@ -38,6 +42,7 @@ const DIALOG_MODEL = 'summary-model';
 let _config = null;      // { provider, openai: { apiKey, model } }
 let _configFile = null;
 let _busy = false;
+let _fetchImpl;          // 테스트가 바꿔 끼운다. undefined 면 전역 fetch, null 이면 스트리밍을 쓰지 않는다
 
 function emptyConfig() {
   return { provider: 'openai', openai: { apiKey: '', model: DEFAULT_MODEL } };
@@ -174,6 +179,111 @@ function parseCompletion(result) {
   return { message };
 }
 
+// ── 스트리밍 요청 ──
+
+// SSE 본문을 조각 단위로 받아 "data: ..." 줄의 내용만 돌려준다. 줄이 조각 경계에서 끊겨 와도 된다.
+function makeSseReader() {
+  let pending = '';
+  return function feed(chunk, flush) {
+    pending += chunk;
+    const out = [];
+    let nl;
+    while ((nl = pending.indexOf('\n')) !== -1) {
+      const line = pending.substring(0, nl).replace(/\r$/, '');
+      pending = pending.substring(nl + 1);
+      if (line.startsWith('data:')) out.push(line.substring(5).trim());  // i18n-ok: SSE 프로토콜 필드
+    }
+    if (flush && pending.startsWith('data:')) { out.push(pending.substring(5).trim()); pending = ''; }  // i18n-ok: SSE 프로토콜 필드
+    return out;
+  };
+}
+
+// 바이트 조각 → 문자열. 한글 한 글자가 조각 경계에서 끊겨도 깨지지 않게 이어 붙인다.
+function makeUtf8Decoder() {
+  if (typeof TextDecoder === 'function') {
+    const d = new TextDecoder('utf-8');
+    return (bytes, end) => d.decode(bytes || new Uint8Array(0), { stream: !end });
+  }
+  const { StringDecoder } = require('string_decoder');
+  const d = new StringDecoder('utf8');
+  return (bytes, end) => (bytes ? d.write(Buffer.from(bytes)) : '') + (end ? d.end() : '');
+}
+
+// 스트리밍으로 요청한다. onText(지금까지의 전체 글)는 조각이 올 때마다 불리고, false 를 돌려주면 끊는다.
+// → { message } | { error } | { stopped: true } | { unavailable: true }(스트리밍을 쓸 수 없다 — 폴백으로)
+async function streamCompletion(apiKey, body, onText) {
+  const doFetch = _fetchImpl !== undefined ? _fetchImpl : (typeof fetch === 'function' ? fetch : null);
+  if (!doFetch) return { unavailable: true };
+  const ctl = typeof AbortController === 'function' ? new AbortController() : null;
+  let timedOut = false;
+  const timer = ctl ? setTimeout(() => { timedOut = true; ctl.abort(); }, REQUEST_TIMEOUT_SEC * 1000) : null;
+  try {
+    let res;
+    try {
+      res = await doFetch(OPENAI_URL, {
+        method: 'POST',
+        headers: {
+          Authorization: 'Bearer ' + apiKey,  // i18n-ok: HTTP 헤더·고유명사
+          'Content-Type': 'application/json',  // i18n-ok: HTTP 헤더
+          Accept: 'text/event-stream',
+        },
+        body: JSON.stringify({ ...body, stream: true }),
+        signal: ctl ? ctl.signal : undefined,
+      });
+    } catch (e) {
+      // 응답을 받기도 전에 실패했다 — 이 런타임의 fetch 가 막혀 있을 수 있으니 예전 경로로 한 번 더 간다.
+      if (timedOut) return { error: t('summary.requestFailed', { detail: 'timeout' }) };  // i18n-ok: 오류 문구에 끼우는 진단 값
+      return { unavailable: true };
+    }
+    if (!res.ok) {
+      const text = await res.text().catch(() => '');
+      return parseCompletion({ ok: false, status: res.status, body: text });
+    }
+
+    const feed = makeSseReader();
+    let full = '';
+    let apiError = '';
+    const take = (payloads) => {
+      for (const payload of payloads) {
+        if (!payload || payload === '[DONE]') continue;
+        let obj = null;
+        try { obj = JSON.parse(payload); } catch { continue; }
+        if (obj && obj.error) { apiError = (obj.error && obj.error.message) || 'stream error'; return false; }  // i18n-ok: 오류 문구에 끼우는 진단 값
+        const choice = obj && Array.isArray(obj.choices) ? obj.choices[0] : null;
+        const piece = choice && choice.delta && typeof choice.delta.content === 'string' ? choice.delta.content : '';
+        if (!piece) continue;
+        full += piece;
+        if (onText(full) === false) return false;
+      }
+      return true;
+    };
+
+    const reader = res.body && typeof res.body.getReader === 'function' ? res.body.getReader() : null;
+    let keepGoing = true;
+    if (reader) {
+      const decode = makeUtf8Decoder();
+      for (;;) {
+        const { done, value } = await reader.read();
+        keepGoing = take(feed(decode(done ? null : value, done), done));
+        if (!keepGoing) { try { await reader.cancel(); } catch { /* 이미 닫혔다 */ } break; }
+        if (done) break;
+      }
+    } else {
+      // 본문을 조각으로 읽을 수 없는 런타임 — 다 받은 뒤 한 번에 푼다.
+      keepGoing = take(feed(await res.text(), true));
+    }
+    if (apiError) return { error: t('summary.requestFailed', { detail: apiError }) };
+    if (!keepGoing) return { stopped: true };
+    const message = cleanMessage(full);
+    return message ? { message } : { error: t('summary.emptyResponse') };
+  } catch (e) {
+    const detail = timedOut ? 'timeout' : (e && e.message ? e.message : String(e));  // i18n-ok: 오류 문구에 끼우는 진단 값
+    return { error: t('summary.requestFailed', { detail }) };
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
 // ── 요약 대상 읽기 ──
 
 // worktree: 스테이지된 것이 없을 때 — 작업 트리의 변경(추적 파일의 diff + 새 파일 목록)을 본다.
@@ -250,21 +360,51 @@ async function run() {
   spinner.beginButtonBusy(BUTTON_ID);
   rerender();
   let outcome = null;
+  // 스트리밍으로 받는 글을 오는 대로 메시지 칸에 쓴다. written 은 우리가 마지막으로 써 넣은 글 —
+  // 칸의 내용이 그것과 달라졌으면 사용자가 손댄 것이니 거기서 멈춘다.
+  let written = null;
+  let stopReason = null;   // 'edited' | 'left' | 'moved'
+  const onText = (text) => {
+    if (state.cwd !== cwd) { stopReason = 'moved'; return false; }
+    if (written === null) {
+      if (state.mode === 'commit' && state.commitMsg !== before && state.commitMsg.trim() !== '') { stopReason = 'edited'; return false; }
+      if (state.mode !== 'commit') {
+        state.mode = 'commit';
+        state.commitAmend = false;
+      }
+    } else if (state.mode !== 'commit') {
+      stopReason = 'left';
+      return false;
+    } else if (state.commitMsg !== written) {
+      stopReason = 'edited';
+      return false;
+    }
+    const shown = text.replace(/^\s+/, '');
+    written = shown;
+    state.commitMsg = shown;
+    state.commitCursor = shown.length;  // i18n-ok: 문자 인덱스(커서·substring) — 표시 폭이 아니다
+    require('./render').requestRender();
+    return true;
+  };
   try {
     const changes = await collectChanges(cwd, amend, worktree);
     if (changes.error) outcome = { error: changes.error };
     else if (!changes.diff.trim()) outcome = { error: t('summary.noChanges') };
     else {
-      const result = await hecaton.http.post({
-        url: OPENAI_URL,
-        headers: { Authorization: 'Bearer ' + cfg.openai.apiKey },  // i18n-ok: HTTP 헤더·고유명사
-        timeout_sec: REQUEST_TIMEOUT_SEC,
-        body: {
-          model: cfg.openai.model,
-          messages: buildMessages({ ...changes, locale: i18n.locale(), amend }),
-        },
-      }).catch((e) => ({ ok: false, error: e && e.message ? e.message : String(e) }));
-      outcome = parseCompletion(result);
+      const body = {
+        model: cfg.openai.model,
+        messages: buildMessages({ ...changes, locale: i18n.locale(), amend }),
+      };
+      outcome = await streamCompletion(cfg.openai.apiKey, body, onText);
+      if (outcome.unavailable) {
+        const result = await hecaton.http.post({
+          url: OPENAI_URL,
+          headers: { Authorization: 'Bearer ' + cfg.openai.apiKey },  // i18n-ok: HTTP 헤더·고유명사
+          timeout_sec: REQUEST_TIMEOUT_SEC,
+          body,
+        }).catch((e) => ({ ok: false, error: e && e.message ? e.message : String(e) }));
+        outcome = parseCompletion(result);
+      }
     }
   } catch (e) {
     outcome = { error: t('summary.requestFailed', { detail: e && e.message ? e.message : String(e) }) };
@@ -273,11 +413,29 @@ async function run() {
     spinner.endButtonBusy(BUTTON_ID);
   }
 
-  if (outcome.error) { rerender(); showError(outcome.error); return; }
+  // 받는 도중에 멈췄다 — 손댄 글은 그대로 두고, 저장소를 옮겼거나 커밋 모드를 나갔으면 조용히 끝낸다.
+  if (outcome.stopped) {
+    rerender();
+    if (stopReason === 'edited') toast(t('summary.keptEdited'));
+    return;
+  }
+  if (outcome.error) {
+    // 쓰다 만 요약을 남기지 않는다 — 칸이 아직 우리가 쓴 글이면 누르기 전의 내용으로 되돌린다.
+    if (written !== null && state.cwd === cwd && state.commitMsg === written) {
+      state.commitMsg = before;
+      state.commitCursor = before.length;  // i18n-ok: 문자 인덱스(커서·substring) — 표시 폭이 아니다
+    }
+    rerender();
+    showError(outcome.error);
+    return;
+  }
   // 기다리는 동안 저장소를 바꿨으면 그 메시지는 이 저장소의 것이 아니다.
   if (state.cwd !== cwd) { rerender(); return; }
+  // 마지막 조각 뒤에 커밋 모드를 나갔으면 다시 끌고 들어가지 않는다.
+  if (written !== null && state.mode !== 'commit') { rerender(); return; }
   // 기다리는 동안 사용자가 메시지를 고쳐 썼으면 덮어쓰지 않는다 — 쓰던 글이 사라진다.
-  if (state.mode === 'commit' && state.commitMsg !== before && state.commitMsg.trim() !== '') {
+  const expected = written === null ? before : written;
+  if (state.mode === 'commit' && state.commitMsg !== expected && state.commitMsg.trim() !== '') {
     rerender();
     toast(t('summary.keptEdited'));
     return;
@@ -377,11 +535,14 @@ function reset(config) {
   _busy = false;
 }
 
+// 테스트용: 스트리밍에 쓸 fetch 를 바꿔 끼운다. null 이면 스트리밍 없이 http.post 로만 간다.
+function setFetch(impl) { _fetchImpl = impl; }
+
 module.exports = {
   BUTTON_ID, DEFAULT_MODEL,
   run, isBusy, blockedReason,
   showMenu, buildMenuItems, isMenuAction, handleMenuAction,
   isDialogAction, handleDialog,
   loadConfig, maskKey, trimDiff, buildMessages, cleanMessage, parseCompletion,
-  reset,
+  reset, setFetch,
 };

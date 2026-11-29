@@ -13,6 +13,31 @@ const menus = [];
 const dialogs = [];
 const written = [];
 let httpResult = null;
+const fetchCalls = [];
+// SSE 응답을 흉내 낸다. chunks 는 바이트 조각(문자열이면 UTF-8 로 바꾼다)이고, between(i) 는 i번째 조각을
+// 내주기 직전에 불린다 — 받는 도중의 화면·사용자 입력을 끼워 넣는 자리다.
+function sseFetch(chunks, { status = 200, between } = {}) {
+  return async (url, init) => {
+    fetchCalls.push({ url, init });
+    let i = 0;
+    const bytes = chunks.map(c => (typeof c === 'string' ? Buffer.from(c, 'utf8') : c));
+    return {
+      ok: status >= 200 && status < 300, status,
+      text: async () => Buffer.concat(bytes).toString('utf8'),
+      body: {
+        getReader: () => ({
+          read: async () => {
+            if (between) await between(i);
+            if (i >= bytes.length) return { done: true, value: undefined };
+            return { done: false, value: new Uint8Array(bytes[i++]) };
+          },
+          cancel: async () => {},
+        }),
+      },
+    };
+  };
+}
+const sseDelta = (text) => 'data: ' + JSON.stringify({ choices: [{ delta: { content: text } }] }) + '\n\n';
 let gitStdout = () => '';
 global.hecaton = {
   fs: {
@@ -102,6 +127,9 @@ function reset(config) {
   httpResult = { ok: true, status: 200, body: JSON.stringify({ choices: [{ message: { content: 'fix: 오타 수정' } }] }) };
   gitStdout = (args) => (args.includes('--stat') ? ' a.txt | 2 +-\n' : args.includes('log') ? '이전 커밋\n' : args.includes('diff') ? DIFF : 'abc\n');
   summary.reset(config === undefined ? { openai: { apiKey: 'sk-test-1234567890' } } : config);
+  // 기본은 스트리밍 없이(http.post 폴백) — 실제 fetch 로 바깥에 나가면 안 된다. 스트리밍 테스트가 따로 끼운다.
+  fetchCalls.length = 0;
+  summary.setFetch(null);
   Object.assign(state, {
     cwd: 'C:/repo', loading: false, isGitRepo: true, gitNotFound: false, minimized: false, error: null,
     operationState: null, operationError: null, conflictView: null, indexLocked: false, rebaseMessage: '',
@@ -312,6 +340,91 @@ test('요청이 도는 동안 버튼은 눌린 모양이고 git 쓰기 작업으
   assert.match(seen.frame, /\x1b\[7m|\x1b\[[0-9;]*;7m/, '눌린(반전) 모양이어야 한다');
   assert.equal(summary.isBusy(), false);
   assert.equal(state.commitMsg, 'done');
+});
+
+// ── 스트리밍 ──
+
+test('스트리밍으로 받는 글이 오는 대로 메시지 칸에 채워진다', async () => {
+  reset();
+  const seen = [];
+  summary.setFetch(sseFetch(
+    [sseDelta('fix: '), sseDelta('오타 '), sseDelta('수정'), 'data: [DONE]\n\n'],
+    { between: () => { seen.push({ msg: state.commitMsg, mode: state.mode, busy: summary.isBusy() }); } },
+  ));
+  await press(find(paint(frame()), LABEL));
+  assert.equal(fetchCalls.length, 1);
+  assert.equal(httpCalls.length, 0, '스트리밍이 되면 http.post 는 쓰지 않는다');
+  const init = fetchCalls[0].init;
+  assert.equal(fetchCalls[0].url, 'https://api.openai.com/v1/chat/completions');
+  assert.equal(init.headers.Authorization, 'Bearer sk-test-1234567890');
+  assert.equal(JSON.parse(init.body).stream, true);
+  // 조각 넷([DONE] 포함)과 끝 신호 — 읽기는 다섯 번이고, 각 읽기 직전의 칸 내용이다.
+  assert.deepEqual(seen.map(s => s.msg), ['', 'fix: ', 'fix: 오타 ', 'fix: 오타 수정', 'fix: 오타 수정'], '조각마다 칸이 자라야 한다');
+  assert.equal(seen[1].mode, 'commit', '첫 조각에서 커밋 모드로 들어간다');
+  assert.equal(seen[3].busy, true, '받는 동안은 버튼이 눌려 있다');
+  assert.equal(state.commitMsg, 'fix: 오타 수정');
+  assert.equal(state.commitCursor, state.commitMsg.length);
+  assert.equal(summary.isBusy(), false);
+});
+
+test('조각 경계에서 줄이나 한글 한 글자가 끊겨 와도 깨지지 않는다', async () => {
+  reset();
+  const whole = Buffer.from(sseDelta('한글 메시지') + sseDelta(' 끝') + 'data: [DONE]\n\n', 'utf8');
+  // 3바이트씩 자르면 줄 중간과 한글 바이트 중간이 모두 걸린다.
+  const pieces = [];
+  for (let i = 0; i < whole.length; i += 3) pieces.push(whole.subarray(i, i + 3));
+  summary.setFetch(sseFetch(pieces));
+  await press(find(paint(frame()), LABEL));
+  assert.equal(state.commitMsg, '한글 메시지 끝');
+});
+
+test('받는 도중에 메시지를 고치면 거기서 멈추고 고친 글을 둔다', async () => {
+  reset();
+  summary.setFetch(sseFetch(
+    [sseDelta('feat: '), sseDelta('요약'), sseDelta(' 더'), 'data: [DONE]\n\n'],
+    { between: (i) => { if (i === 2) state.commitMsg = 'feat: 직접 고침'; } },
+  ));
+  await press(find(paint(frame()), LABEL));
+  assert.equal(state.commitMsg, 'feat: 직접 고침');
+  assert.equal(summary.isBusy(), false);
+});
+
+test('받는 도중에 커밋 모드를 나가면 다시 끌고 들어가지 않는다', async () => {
+  reset();
+  summary.setFetch(sseFetch(
+    [sseDelta('feat: '), sseDelta('요약'), 'data: [DONE]\n\n'],
+    { between: (i) => { if (i === 1) state.mode = 'normal'; } },
+  ));
+  await press(find(paint(frame()), LABEL));
+  assert.equal(state.mode, 'normal');
+  assert.equal(state.commitMsg, 'feat: ');
+});
+
+test('받는 도중에 오류가 오면 누르기 전의 메시지로 되돌리고 알린다', async () => {
+  reset();
+  state.mode = 'commit'; state.commitMsg = ''; state.commitCursor = 0;
+  summary.setFetch(sseFetch([sseDelta('feat: 쓰다 만'), 'data: ' + JSON.stringify({ error: { message: 'overloaded' } }) + '\n\n']));
+  await press(find(paint(frame()), LABEL));
+  assert.equal(state.commitMsg, '');
+  assert.ok(state.operationError);
+  assert.match(state.operationError.message, /overloaded/);
+});
+
+test('스트리밍 요청이 401 이면 키 오류로 알리고 다시 보내지 않는다', async () => {
+  reset();
+  summary.setFetch(sseFetch([JSON.stringify({ error: { message: 'Incorrect API key' } })], { status: 401 }));
+  await press(find(paint(frame()), LABEL));
+  assert.equal(state.operationError.message, t('summary.invalidKey'));
+  assert.equal(httpCalls.length, 0);
+});
+
+test('fetch 가 연결조차 못 하면 http.post 로 한 번에 받는다', async () => {
+  reset();
+  summary.setFetch(async () => { throw new TypeError('fetch failed'); });
+  await press(find(paint(frame()), LABEL));
+  assert.equal(httpCalls.length, 1);
+  assert.equal(httpCalls[0].body.stream, undefined, '폴백은 스트리밍을 요청하지 않는다');
+  assert.equal(state.commitMsg, 'fix: 오타 수정');
 });
 
 // ── 순수 함수 ──
