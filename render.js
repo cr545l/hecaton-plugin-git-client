@@ -2645,7 +2645,7 @@ function buildCommitArea(w, maxMsgLines) {
     ui.commitWrapW = wrapW;
 
     // 넘칠 때만 맨 오른쪽 칸에 스크롤 표시를 그린다.
-    const overflow = rows.length > maxMsgLines;
+    const overflow = !hostScroll.isActive() && rows.length > maxMsgLines;
     const thumbH = overflow ? Math.max(1, Math.round(maxMsgLines * maxMsgLines / rows.length)) : 0;
     const thumbTop = overflow && maxTop > 0 ? Math.round((maxMsgLines - thumbH) * topLine / maxTop) : 0;
 
@@ -2653,22 +2653,36 @@ function buildCommitArea(w, maxMsgLines) {
     const clearLabel = t('ui.x');
     const showClear = state.commitMsg.length > 0;  // i18n-ok: 문자 인덱스(커서·substring) — 표시 폭이 아니다
 
-    for (let i = 0; i < maxMsgLines; i++) {
-      const lineIdx = topLine + i;
+    const messageLine = (lineIdx) => {
       let line = '';
       let used = 0;
-      if (lineIdx < rows.length) {
+      if (lineIdx >= 0 && lineIdx < rows.length) {
         const row = rows[lineIdx];
         let body = msg.substring(row.start, row.end);
         if (lineIdx === cursorRowIdx) {
           const at = Math.max(0, Math.min(body.length, state.commitCursor - row.start));  // i18n-ok: 문자 인덱스(커서·substring) — 표시 폭이 아니다
           // IME 커서는 블록을 그린 바로 그 칸에 선다(선행 공백 한 칸 뒤).
-          ui.commitCursorCell = { relRow: i, col: 1 + visLen(body.substring(0, at)) };
+          if (lineIdx >= topLine && lineIdx < topLine + maxMsgLines) ui.commitCursorCell = { relRow: lineIdx - topLine, col: 1 + visLen(body.substring(0, at)) };
           body = body.substring(0, at) + '\u2588' + body.substring(at);
         }
         line = ' ' + colors.value + body + ansi.reset;
         used = 1 + visLen(body);
       }
+      return line;
+    };
+    if (hostScroll.isActive() && maxMsgLines > 0) {
+      ui.hostScrollRegions.push({
+        id: 'commit', panel: ui.commitAreaPanel,
+        relRow: ui.commitAreaRelRow + lines.length,
+        width: wrapW + 2, height: maxMsgLines,
+        contentRows: rows.length, off: topLine,
+        getLine: messageLine,
+        bank: hostScroll.buildBank('commit', messageLine, topLine, maxMsgLines),
+      });
+    }
+    for (let i = 0; i < maxMsgLines; i++) {
+      let line = messageLine(topLine + i);
+      let used = visLen(line);
       // 지우기 버튼: 보이는 첫 줄의 오른쪽 끝. 줄바꿈 폭이 이 자리를 늘 비워 두므로 겹치지 않는다.
       if (i === 0 && showClear) {
         const pad = Math.max(1, (w - 1 - visLen(clearLabel)) - used);

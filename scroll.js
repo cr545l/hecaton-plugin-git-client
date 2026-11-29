@@ -41,6 +41,7 @@ const BANK_SLOTS = {
   logDetail: 4,
   freshList: 5,
   freshDetail: 6,
+  commit: 7,
 };
 
 // Rows above / below the viewport. Deeper than the original 1+2 so ordinary
@@ -160,6 +161,7 @@ function clearHoverFor(id) {
 // cursor while the host is driving the position.
 function applyOffset(target, offset) {
   switch (target) {
+    case 'commit': ui.commitTopLine = offset; break;
     case 'left': ui.leftPanelScrollOffset = offset; break;
     case 'files': state.scrollOffset = offset; ui.filesScrollPin = state.cursor; break;
     case 'diff': state.diffScrollOffset = offset; break;
