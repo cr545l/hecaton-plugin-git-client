@@ -1803,7 +1803,7 @@ async function handleMouseData(data) {
       const inBody = cy >= bodyTop && cy < bodyTop + L.bodyH;
       // 커밋 메시지 영역 위의 세로 휠은 메시지를 넘긴다 — 그 위의 차이·파일 목록으로 새지 않게 여기서 끝낸다.
       if (!isHorizontalWheel && !isShiftWheel && commitMsgRowAt(cx, cy) >= 0) {
-        if (state.mode === 'commit') {
+        if (state.mode === 'commit' && !hostScroll.isActive()) {
           const visible = ui.commitMsgVisibleLines || 1;
           const maxTop = Math.max(0, (ui.commitTotalRows || 0) - visible);
           const step = Math.max(1, Math.min(3, visible - 1));

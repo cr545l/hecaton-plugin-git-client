@@ -139,3 +139,32 @@ test('호버하면 버튼 색이 바뀐다', () => {
   assert.ok(idx > 0);
   assert.match(hovered.substring(Math.max(0, idx - 20), idx), /\x1b\[4m/, '호버 시 밑줄이 그어져야 한다');
 });
+
+
+test('commit message uses a host scroll region and preserves host offsets', () => {
+  const scroll = require('../scroll');
+  let update;
+  const originalOn = hecaton.on;
+  hecaton.on = (name, handler) => { if (name === 'scroll.update') update = handler; };
+  scroll.init({});
+  hecaton.on = originalOn;
+  setupCommitMode(Array.from({ length: 40 }, (_, i) => 'message ' + i).join('\n'));
+  state.commitCursor = 0;
+  ui.commitMsgRows = 3;
+  captureRender();
+  const region = ui.hostScrollRegions.find(r => r.id === 'commit');
+  assert.ok(region);
+  assert.equal(region.height, 3);
+  assert.equal(region.contentRows, 40);
+  assert.equal(region.bank.length, 6);
+  update({ id: 'commit', top_row: 5 });
+  captureRender();
+  assert.equal(ui.commitTopLine, 5);
+  assert.equal(ui.hostScrollRegions.find(r => r.id === 'commit').off, 5);
+  state.commitCursor = state.commitMsg.length;
+  captureRender();
+  assert.equal(ui.commitTopLine, 37);
+  state.mode = 'normal';
+  captureRender();
+  assert.equal(ui.hostScrollRegions.some(r => r.id === 'commit'), false);
+});
