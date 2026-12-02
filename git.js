@@ -1791,7 +1791,27 @@ async function gitDiscardAllChangesAsync(cwd) {
 }
 
 // ── 저장소 생성 ──
-async function gitInit(cwd) { return await gitRunOrError(['init'], cwd, t('git.initFailed')); }
+// 새 저장소에 깔아 둘 기본 무시 목록. hecaton 플러그인 작업 폴더에서 init 하는 일이
+// 많아, 호스트가 만드는 데이터 폴더와 팔레트 사용 기록을 처음부터 빼 둔다.
+const DEFAULT_GITIGNORE = '/.hecaton/.data/*\npalette_usage.json\n';
+
+// 이미 .gitignore 가 있으면(기존 폴더를 저장소로 만드는 경우) 손대지 않는다.
+// 쓰기에 실패해도 init 자체는 성공했으므로 오류로 올리지 않는다.
+async function writeDefaultGitignore(cwd) {
+  const file = nodePath.join(cwd, '.gitignore');
+  try {
+    const st = await hecaton.fs.stat({ path: file });
+    if (st && st.exists) return;
+    await hecaton.fs.write_file({ path: file, content: DEFAULT_GITIGNORE });
+  } catch { /* best effort */ }
+}
+
+async function gitInit(cwd) {
+  const err = await gitRunOrError(['init'], cwd, t('git.initFailed'));
+  if (err) return err;
+  await writeDefaultGitignore(cwd);
+  return null;
+}
 async function gitCloneAsync(parentDir, url, dirName) {
   const args = ['clone', url];
   if (dirName) args.push(dirName);
