@@ -1614,6 +1614,8 @@ async function handleMouseData(data) {
 
       // Hover: 자동 요약 버튼 (amend 토글 오른쪽)
       const newCommitSummaryHover = inCommitSummaryZone(cx, cy);
+      // Hover: 커밋 메시지 서식 드롭다운 (자동 요약 버튼 오른쪽)
+      const newCommitFormatHover = inCommitFormatZone(cx, cy);
 
       // Hover: 메시지 지우기 버튼 (커밋 메시지 첫 줄 오른쪽)
       let newCommitClearHover = false;
@@ -1645,7 +1647,7 @@ async function handleMouseData(data) {
       const newDisabledReason = newHoveredAction ? disabledReason(newHoveredAction) : null;
 
       if (newHoveredAction !== ui.hoveredAction
-        || newHover !== ui.hoveredAreaIndex || newCommitterHover !== ui.hoveredCommitterAction || newRepoSetupHover !== ui.hoveredRepoSetupAction || newTitleHover !== ui.hoveredTitleZoneIndex || newDivHover !== ui.hoveredDivider || newFileHeaderHover !== ui.hoveredFileHeaderIdx || newLeftPanelHover !== ui.hoveredLeftPanelRow || newFileRowHover !== ui.hoveredFileRow || newLogRowHover !== ui.hoveredLogRow || newFreshRowHover !== ui.hoveredFreshRow || newFreshWindowHover !== ui.hoveredFreshWindow || newScrollbarHover !== ui.hoveredScrollbarTarget || newCommitButtonHover !== ui.hoveredCommitButton || newMergeApplyHover !== ui.hoveredMergeApplyButton || newMergeZoneHover !== ui.hoveredMergeZoneIndex || newDetailCopyZone !== ui.hoveredDetailCopyZone || newCollapseAllHover !== ui.hoveredCollapseAllButton || newDiffHunkHover !== ui.hoveredDiffHunkIdx || newCommitAmendHover !== ui.hoveredCommitAmend || newCommitSummaryHover !== ui.hoveredCommitSummary || newCommitClearHover !== ui.hoveredCommitClear || logBranchHoverChanged) {
+        || newHover !== ui.hoveredAreaIndex || newCommitterHover !== ui.hoveredCommitterAction || newRepoSetupHover !== ui.hoveredRepoSetupAction || newTitleHover !== ui.hoveredTitleZoneIndex || newDivHover !== ui.hoveredDivider || newFileHeaderHover !== ui.hoveredFileHeaderIdx || newLeftPanelHover !== ui.hoveredLeftPanelRow || newFileRowHover !== ui.hoveredFileRow || newLogRowHover !== ui.hoveredLogRow || newFreshRowHover !== ui.hoveredFreshRow || newFreshWindowHover !== ui.hoveredFreshWindow || newScrollbarHover !== ui.hoveredScrollbarTarget || newCommitButtonHover !== ui.hoveredCommitButton || newMergeApplyHover !== ui.hoveredMergeApplyButton || newMergeZoneHover !== ui.hoveredMergeZoneIndex || newDetailCopyZone !== ui.hoveredDetailCopyZone || newCollapseAllHover !== ui.hoveredCollapseAllButton || newDiffHunkHover !== ui.hoveredDiffHunkIdx || newCommitAmendHover !== ui.hoveredCommitAmend || newCommitSummaryHover !== ui.hoveredCommitSummary || newCommitFormatHover !== ui.hoveredCommitFormat || newCommitClearHover !== ui.hoveredCommitClear || logBranchHoverChanged) {
         ui.hoveredAreaIndex = newHover;
         ui.hoveredCommitterAction = newCommitterHover;
         ui.hoveredRepoSetupAction = newRepoSetupHover;
@@ -1667,6 +1669,7 @@ async function handleMouseData(data) {
         ui.hoveredDiffHunkIdx = newDiffHunkHover;
         ui.hoveredCommitAmend = newCommitAmendHover;
         ui.hoveredCommitSummary = newCommitSummaryHover;
+        ui.hoveredCommitFormat = newCommitFormatHover;
         ui.hoveredCommitClear = newCommitClearHover;
         ui.hoveredAction = newHoveredAction;
         // Update mouse cursor shape
@@ -1680,7 +1683,7 @@ async function handleMouseData(data) {
             setMouseShape('ns-resize');
           } else if (newDisabledReason || (newCommitSummaryHover && commitSummary.blockedReason())) {
             setMouseShape('not-allowed');
-          } else if (newRepoSetupHover || newTitleHover >= 0 || newFileHeaderHover >= 0 || newLeftPanelHover >= 0 || newCommitButtonHover || newMergeApplyHover || newMergeZoneHover >= 0 || newFreshWindowHover || newHover >= 0 || newCommitterHover || newDetailCopyZone || newCollapseAllHover || newDiffHunkHover >= 0 || newCommitAmendHover || newCommitSummaryHover || newCommitClearHover || newLogBranchHover) {
+          } else if (newRepoSetupHover || newTitleHover >= 0 || newFileHeaderHover >= 0 || newLeftPanelHover >= 0 || newCommitButtonHover || newMergeApplyHover || newMergeZoneHover >= 0 || newFreshWindowHover || newHover >= 0 || newCommitterHover || newDetailCopyZone || newCollapseAllHover || newDiffHunkHover >= 0 || newCommitAmendHover || newCommitSummaryHover || newCommitFormatHover || newCommitClearHover || newLogBranchHover) {
             setMouseShape('pointer');
           } else {
             setMouseShape('default');
@@ -2418,6 +2421,14 @@ async function handleMouseData(data) {
         continue;
       }
 
+      // Click on 커밋 메시지 서식 드롭다운 — 고르기·추가·제거 메뉴(호스트 메뉴)를 연다.
+      if (inCommitFormatZone(cx, cy)) {
+        setMouseShape('default');
+        ui.hoveredCommitFormat = false;
+        commitSummary.showFormatMenu().catch(() => null);
+        continue;
+      }
+
       // Click on commit button zone
       if (ui.commitButtonZone && cy === ui.commitButtonZone.row && cx >= ui.commitButtonZone.colStart && cx <= ui.commitButtonZone.colEnd) {
         // 커밋 모드면 제출, 아니면 커밋 모드 진입 — 버튼 색을 정한 판정과 같은 id 를 쓴다.
@@ -2690,6 +2701,11 @@ function inCommitSummaryZone(cx, cy) {
   return !!z && cy === z.row && cx >= z.colStart && cx <= z.colEnd;
 }
 
+function inCommitFormatZone(cx, cy) {
+  const z = ui.commitFormatZone;
+  return !!z && cy === z.row && cx >= z.colStart && cx <= z.colEnd;
+}
+
 function joinPath(...parts) { return parts.join('/').replace(/\\/g, '/').replace(/\/+/g, '/'); }
 
 function handleContextMenuRequest(col, row) {
@@ -2705,6 +2721,13 @@ function handleContextMenuRequest(col, row) {
     setMouseShape('default');
     ui.hoveredCommitSummary = false;
     commitSummary.showMenu().catch(() => null);
+    return;
+  }
+  // 서식 드롭다운: 오른쪽 클릭도 같은 메뉴다.
+  if (inCommitFormatZone(col, row)) {
+    setMouseShape('default');
+    ui.hoveredCommitFormat = false;
+    commitSummary.showFormatMenu().catch(() => null);
     return;
   }
 

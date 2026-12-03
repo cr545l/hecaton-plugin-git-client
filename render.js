@@ -368,6 +368,15 @@ function buildStatusTooltip() {
   return parts.filter(p => p && p.text).map(p => p.text).join('  ');
 }
 
+// 커밋 메시지 서식 드롭다운 위의 미리보기 — 버튼에는 첫 줄만 들어가므로, 자동 요약에 실제로
+// 보낼 서식 전문을 줄바꿈 그대로 보여준다. 마우스가 버튼 위에 없으면 ''.
+function buildFormatTooltip() {
+  if (!ui.hoveredCommitFormat || !ui.commitFormatZone) return '';
+  const fmt = commitSummary.currentFormat();
+  if (!fmt) return t('summary.format.tooltipNone');
+  return t('summary.format.tooltipTitle') + '\n\n' + fmt;
+}
+
 // 브랜치 한 줄 요약 — 이름 / 추적 리모트 / push·pull 대기 커밋 순으로 놓는다.
 function branchHintParts(name) {
   if (!name) return null;
@@ -519,6 +528,7 @@ function renderBody() {
   ui.commitAreaRelRow = -1;
   ui.commitAmendBtnOffset = -1;
   ui.commitSummaryBtnOffset = -1;
+  ui.commitFormatBtnOffset = -1;
   ui.commitClearBtnOffset = -1;
   ui.commitCursorCell = null;
 
@@ -1217,7 +1227,10 @@ function renderBody() {
         + colors.dim + t('ui.bContinueAbort') + (op.type !== 'merge' ? '/skip' : '') + ansi.reset;
     }
   } else {
+    // 툴팁이 없는 호스트에서는 서식 미리보기를 힌트바 한 줄로 대신 보인다(줄바꿈은 ⏎ 로).
+    const formatFallback = tooltip.isSupported() ? '' : buildFormatTooltip();
     hintContent = (tooltip.isSupported() ? null : buildStatusHint(leftMaxWidth))
+      || (formatFallback ? ' ' + colors.dim + formatFallback.replace(/\n+/g, ' ⏎ ') + ansi.reset : null)
       || buildRevisionHint(leftMaxWidth)
       || (' ' + buildHintText());
   }
@@ -1425,7 +1438,7 @@ function renderBody() {
     const drag = branchDragLabel();
     if (!drag) {
       // 끌고 있지 않으면 좌측 패널에서 마우스를 올린 줄의 요약을 띄운다(없으면 지운다).
-      tooltip.show(buildStatusTooltip());
+      tooltip.show(buildStatusTooltip() || buildFormatTooltip());
     } else {
       const text = drag.newName ? drag.dragged + ' → ' + drag.newName : drag.dragged;
       tooltip.show(text);
@@ -1502,6 +1515,16 @@ function renderBody() {
     } else {
       ui.commitSummaryZone = null;
     }
+    // 커밋 메시지 서식 드롭다운: 자동 요약 버튼 오른쪽
+    if (ui.commitFormatBtnOffset >= 0) {
+      ui.commitFormatZone = {
+        row: btnRow,
+        colStart: rpStartCol + ui.commitFormatBtnOffset,
+        colEnd: rpStartCol + ui.commitFormatBtnOffset + ui.commitFormatBtnLen - 1,
+      };
+    } else {
+      ui.commitFormatZone = null;
+    }
     // 메시지 지우기 버튼: 메시지 첫 줄 오른쪽 (렌더에서 저장한 상대 위치 사용)
     if (ui.commitClearBtnOffset >= 0) {
       ui.commitClearZone = {
@@ -1533,6 +1556,7 @@ function renderBody() {
     ui.commitButtonZone = null;
     ui.commitAmendZone = null;
     ui.commitSummaryZone = null;
+    ui.commitFormatZone = null;
     ui.commitClearZone = null;
     ui.mergeApplyZone = null;
   }
@@ -2618,6 +2642,7 @@ function commitAreaLayout(h, w) {
 // 자동 요약 버튼 앞의 기호. 옆의 amend 토글([ ])과 달리 켜고 끄는 것이 아니라 한 번 실행하는
 // 버튼임을 가른다.
 const SUMMARY_MARK = '✦ ';
+const DROPDOWN_MARK = '▾';
 
 function buildCommitArea(w, maxMsgLines) {
   const lines = [];
@@ -2775,6 +2800,28 @@ function buildCommitArea(w, maxMsgLines) {
       btnLine += '  ' + summaryStyle + summaryLabel + ansi.reset;
     } else {
       ui.commitSummaryBtnOffset = -1;
+    }
+  }
+  // 커밋 메시지 서식 드롭다운: 자동 요약이 따를 서식을 고른다(전역 설정, commit-summary.js).
+  // 누르면 고르기·추가·제거 메뉴가 뜬다. 고른 서식 이름을 함께 보이고, 자리가 모자라면
+  // 이름을 빼고, 그래도 안 들어가면 그리지 않는다 — 잘린 버튼은 클릭 존과 어긋난다.
+  if (ui.commitSummaryBtnOffset >= 0) {
+    const fmt = commitSummary.currentFormat();
+    const base = t('ui.commitFormat');
+    const offset = visLen(stripAnsi(btnLine)) + 2;
+    const room = w - offset;
+    const named = fmt ? base + ': ' + commitSummary.formatTitle(fmt, 24) + ' ' + DROPDOWN_MARK : '';
+    const plain = base + ' ' + DROPDOWN_MARK;
+    const label = named && visLen(named) <= room ? named : plain;
+    if (visLen(label) <= room) {
+      const style = ui.hoveredCommitFormat
+        ? (fmt ? colors.yellow : colors.value) + ansi.bold + CSI + '4m'
+        : fmt ? colors.yellow : colors.dim;
+      ui.commitFormatBtnOffset = offset;
+      ui.commitFormatBtnLen = visLen(label);
+      btnLine += '  ' + style + label + ansi.reset;
+    } else {
+      ui.commitFormatBtnOffset = -1;
     }
   }
   lines.push(btnLine);

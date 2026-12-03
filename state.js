@@ -137,6 +137,10 @@ const ui = {
   hoveredCommitSummary: false,
   commitSummaryBtnOffset: -1, // 렌더 시 commit 버튼 행 내 자동 요약 버튼 시작 컬럼(상대), -1이면 미표시
   commitSummaryBtnLen: 0,
+  commitFormatZone: null,     // { row, colStart, colEnd } 커밋 메시지 서식 드롭다운 클릭 존 (자동 요약 버튼 오른쪽)
+  hoveredCommitFormat: false,
+  commitFormatBtnOffset: -1,  // 렌더 시 commit 버튼 행 내 서식 드롭다운 시작 컬럼(상대), -1이면 미표시
+  commitFormatBtnLen: 0,
   commitClearZone: null,      // { row, colStart, colEnd } 메시지 지우기 버튼 클릭 존 (메시지 첫 줄 오른쪽)
   hoveredCommitClear: false,
   commitClearBtnOffset: -1,   // 렌더 시 메시지 첫 줄 내 지우기 버튼 시작 컬럼(상대), -1이면 미표시

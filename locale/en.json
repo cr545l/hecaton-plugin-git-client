@@ -795,5 +795,16 @@
   "summary.noRepo": "Not a git repository",
   "summary.requestFailed": "Summary request failed: {detail}",
   "summary.saveFailed": "Could not save the summary settings. They are kept until this window closes.",
-  "ui.autoSummary": "Auto summary"
+  "ui.autoSummary": "Auto summary",
+  "summary.format.add": "Add Format...",
+  "summary.format.dialogMessage": "Commit message format the auto summary follows. e.g. feat(scope): subject / [JIRA-123] subject. Write line breaks as \\n.",
+  "summary.format.dialogTitle": "Add commit message format",
+  "summary.format.none": "No format (follow recent commits)",
+  "summary.format.remove": "Remove Format",
+  "summary.format.removed": "Format removed: {name}",
+  "summary.format.selected": "Auto summary format: {name}",
+  "summary.format.tooMany": "Up to {max} formats can be kept.",
+  "summary.format.tooltipNone": "No format — the auto summary follows the conventions of recent commit subjects",
+  "summary.format.tooltipTitle": "Auto summary format",
+  "ui.commitFormat": "Format"
 }

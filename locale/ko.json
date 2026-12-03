@@ -795,5 +795,16 @@
   "summary.noRepo": "git 저장소가 아닙니다",
   "summary.requestFailed": "요약 요청에 실패했습니다: {detail}",
   "summary.saveFailed": "요약 설정을 저장하지 못했습니다. 이 창을 닫을 때까지만 유지됩니다.",
-  "ui.autoSummary": "자동 요약"
+  "ui.autoSummary": "자동 요약",
+  "summary.format.add": "서식 추가...",
+  "summary.format.dialogMessage": "자동 요약이 따를 커밋 메시지 서식입니다. 예: feat(범위): 제목 / [JIRA-123] 제목. 여러 줄은 \\n 으로 적습니다.",
+  "summary.format.dialogTitle": "커밋 메시지 서식 추가",
+  "summary.format.none": "서식 없음 (최근 커밋을 따름)",
+  "summary.format.remove": "서식 제거",
+  "summary.format.removed": "서식을 제거했습니다: {name}",
+  "summary.format.selected": "자동 요약 서식: {name}",
+  "summary.format.tooMany": "서식은 {max}개까지 둘 수 있습니다.",
+  "summary.format.tooltipNone": "서식 없음 — 자동 요약이 최근 커밋 제목의 관례를 따릅니다",
+  "summary.format.tooltipTitle": "자동 요약 서식",
+  "ui.commitFormat": "서식"
 }
