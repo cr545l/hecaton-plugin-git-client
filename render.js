@@ -315,10 +315,14 @@ function buildRevisionHint(maxWidth) {
   ], maxWidth);
 }
 
-// Status 힌트 — 좌측 패널에서 마우스를 올린 줄의 정보를 힌트바에 편다.
+// Status 힌트 — 좌측 패널에서 마우스를 올린 줄의 정보를 편다.
 // 패널은 폭이 좁아 표기를 접어두는 곳이 많다(추적 리모트, 밀린/뒤처진 커밋 수,
 // 워크트리 경로). 그 접힌 정보를 여기서 풀어 보여준다.
-function buildStatusHint(maxWidth) {
+//
+// 보이는 자리는 호스트 툴팁이다. 힌트바는 히스토리 리비전 요약 자리로 비워 둔다 —
+// 패널 위로 마우스가 지나갈 때마다 바닥줄이 바뀌면 리비전 요약이 계속 가려진다.
+// 툴팁이 없는 호스트에서만 예전처럼 힌트바에 편다.
+function statusHintParts() {
   if (!state.isGitRepo) return null;
   const row = ui.hoveredLeftPanelRow;
   if (row < 0 || row >= ui.leftPanelClickMap.length) return null;
@@ -326,7 +330,7 @@ function buildStatusHint(maxWidth) {
   if (!entry) return null;
 
   if (entry.action === 'goto-branch') {
-    return buildBranchHint(entry.branch, maxWidth);
+    return branchHintParts(entry.branch);
   }
   if (entry.action === 'goto-worktree') {
     const wt = state.worktrees.find(w => w.path === entry.path);
@@ -334,26 +338,38 @@ function buildStatusHint(maxWidth) {
     const label = wt.isDetached ? 'detached' : wt.branch ? wt.branch : '';
     const flags = [wt.isMain ? 'main' : '', wt.isLocked ? 'locked' : '', wt.isPrunable ? 'prunable' : '']
       .filter(Boolean).join(', ');
-    return joinHintParts([
+    return [
       { text: label, style: wt.isDetached ? colors.dim : colors.value + ansi.bold },
       { text: wt.path, style: colors.dim },
       { text: flags ? '[' + flags + ']' : '', style: colors.dim },
-    ], maxWidth);
+    ];
   }
   if (entry.action === 'goto-stash') {
     const s = state.stashes.find(x => x.shortHash === entry.shortHash);
     if (!s) return null;
-    return joinHintParts([
+    return [
       { text: s.shortHash || '', style: colors.yellow },
       { text: s.ref || '', style: STASH_TEXT },
       { text: s.message || '', style: colors.dim },
-    ], maxWidth);
+    ];
   }
   return null;
 }
 
+function buildStatusHint(maxWidth) {
+  const parts = statusHintParts();
+  return parts ? joinHintParts(parts, maxWidth) : null;
+}
+
+// 툴팁용 평문 — 호스트가 폭에 맞춰 접으므로 자르지 않고 조각을 모두 잇는다.
+function buildStatusTooltip() {
+  const parts = statusHintParts();
+  if (!parts) return '';
+  return parts.filter(p => p && p.text).map(p => p.text).join('  ');
+}
+
 // 브랜치 한 줄 요약 — 이름 / 추적 리모트 / push·pull 대기 커밋 순으로 놓는다.
-function buildBranchHint(name, maxWidth) {
+function branchHintParts(name) {
   if (!name) return null;
   const local = state.branches.find(b => b.name === name);
 
@@ -361,11 +377,11 @@ function buildBranchHint(name, maxWidth) {
     // 리모트 추적 브랜치 — 이 리모트를 따라가는 로컬 브랜치가 있으면 함께 보여준다.
     if (!state.remoteBranches.includes(name)) return null;
     const tracker = state.branches.find(b => b.upstream === name);
-    return joinHintParts([
+    return [
       { text: name, style: colors.red + ansi.bold },
       { text: tracker ? '← ' + tracker.name : '', style: colors.value },
       { text: tracker ? '' : t('ui.notTrackedByLocalBranch'), style: colors.dim },
-    ], maxWidth);
+    ];
   }
 
   // 현재 브랜치의 ahead/behind는 push/pull 직후 낙관적으로 갱신되는 state 쪽이 더 최신이다.
@@ -387,12 +403,12 @@ function buildBranchHint(name, maxWidth) {
   } else if (upstream) track = { text: t('ui.upDate'), style: colors.dim };
   else track = { text: t('ui.localOnly'), style: colors.dim };
 
-  return joinHintParts([
+  return [
     { text: name, style: local.isCurrent ? colors.green + ansi.bold : colors.value },
     { text: upstream ? '→ ' + upstream + (local.upstream ? '' : t('ui.notSet')) : '', style: colors.red },
     track,
     { text: holder ? t('ui.worktree2') + holder.path + ']': '', style: colors.cyan },
-  ], maxWidth);
+  ];
 }
 
 // Layout 전환 감지 — sixel은 텍스트 redraw로 지워지지 않아 잔상이 남는다.
@@ -478,6 +494,7 @@ function renderBody() {
     renderMinimized();
     _lastLayoutSig = computeLayoutSig();
     hostScroll.syncRegions([]); // minimized: drop regions so wheel reaches the terminal
+    tooltip.hide(); // 좌측 패널 요약 툴팁이 최소화된 창 위에 남지 않게 한다.
     return;
   }
 
@@ -1200,7 +1217,7 @@ function renderBody() {
         + colors.dim + t('ui.bContinueAbort') + (op.type !== 'merge' ? '/skip' : '') + ansi.reset;
     }
   } else {
-    hintContent = buildStatusHint(leftMaxWidth)
+    hintContent = (tooltip.isSupported() ? null : buildStatusHint(leftMaxWidth))
       || buildRevisionHint(leftMaxWidth)
       || (' ' + buildHintText());
   }
@@ -1407,7 +1424,8 @@ function renderBody() {
   {
     const drag = branchDragLabel();
     if (!drag) {
-      tooltip.hide();
+      // 끌고 있지 않으면 좌측 패널에서 마우스를 올린 줄의 요약을 띄운다(없으면 지운다).
+      tooltip.show(buildStatusTooltip());
     } else {
       const text = drag.newName ? drag.dragged + ' → ' + drag.newName : drag.dragged;
       tooltip.show(text);
